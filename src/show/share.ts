@@ -17,6 +17,13 @@ export class ScreenShare {
   readonly tint = { r: 1, g: 1, b: 1 };
   /** True while the picture is this browser's own capture, false for one received from the room. */
   own = false;
+  /** Loudness of a screen received from the room; one's own capture is always silent here. */
+  setSound(volume: number, muted: boolean): void {
+    this.loud = muted ? 0 : volume;
+    this.video.volume = this.loud;
+  }
+
+  private loud = 1;
   /** Called when sharing starts or stops, however it was stopped. */
   onChange: (active: boolean) => void = () => {};
 
@@ -40,7 +47,8 @@ export class ScreenShare {
 
   /** Must be called from a key or click handler. Resolves false if the player cancels the picker. */
   async start(): Promise<boolean> {
-    if (this.stream || !ScreenShare.supported) return false;
+    // Already showing our own capture. Someone else's picture does not stop us: ours takes its place.
+    if ((this.stream && this.own) || !ScreenShare.supported) return false;
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
@@ -65,6 +73,7 @@ export class ScreenShare {
     this.stream = stream; this.own = own;
     // The sharer already hears the tab itself; everyone else needs the sound.
     this.video.muted = own;
+    this.video.volume = this.loud;
     // The browser's own "Stop sharing" button ends the track without telling anyone else.
     stream.getVideoTracks()[0]?.addEventListener('ended', () => { if (this.stream === stream) this.stop(); });
     this.video.srcObject = stream;
@@ -82,6 +91,9 @@ export class ScreenShare {
     // Only our own capture is ours to end; a received screen is just let go.
     if (this.own) for (const track of this.stream.getTracks()) track.stop();
     this.stream = null;
+    // Whoever's it was, nothing is being shown now. Left set, this made the share key think a
+    // share was still running and do nothing.
+    this.own = false;
     this.video.srcObject = null;
     this.onChange(false);
   }

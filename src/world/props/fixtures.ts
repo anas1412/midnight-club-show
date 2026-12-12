@@ -1,7 +1,8 @@
-import { CanvasTexture, CircleGeometry, CylinderGeometry, Group, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, TorusGeometry, type Mesh } from 'three';
+import { CanvasTexture, CircleGeometry, CylinderGeometry, Group, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, TorusGeometry, type Mesh } from 'three';
 import { add, drape, rbox, turned } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
 import { PALETTE } from '../prop';
+import { nightView } from './outside';
 
 /** A panelled door in its frame. Origin on the floor at the wall face; faces +Z into the room. */
 export function door(mats: Materials): Group {
@@ -21,16 +22,12 @@ export function door(mats: Materials): Group {
   return g;
 }
 
-/** A sash window at night with drawn-back curtains and a little moonlight. Origin at the window's centre on the wall face. */
-export function nightWindow(mats: Materials): Group {
+/** A sash window at night with drawn-back curtains, looking out on the street. `yaw` is the way it will face once placed. Origin at the window's centre on the wall face. */
+export function nightWindow(mats: Materials, yaw: number): Group {
   const g = new Group();
   const frame = mats.wood(PALETTE.cream, 0.3);
   const W = 1.3, H = 1.7;
-  const sky = new MeshBasicMaterial({ color: 0x16243c });
-  add(g, new PlaneGeometry(W, H), sky, { z: 0.004, cast: false, receive: false });
-  const moon = new MeshBasicMaterial({ color: 0xcfd6e6 });
-  moon.color.multiplyScalar(1.6);
-  add(g, new CircleGeometry(0.1, 24), moon, { x: 0.28, y: 0.42, z: 0.008, cast: false, receive: false });
+  add(g, new PlaneGeometry(W, H), nightView(W, H, yaw), { z: 0.004, cast: false, receive: false });
   for (const s of [-1, 1]) {
     add(g, rbox(0.09, H + 0.18, 0.08, 0.012), frame, { x: s * (W / 2 + 0.045), z: 0.04 });
     add(g, rbox(W + 0.18, 0.09, 0.08, 0.012), frame, { y: s * (H / 2 + 0.045), z: 0.04 });

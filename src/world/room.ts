@@ -95,7 +95,7 @@ export function buildRoom(mats: Materials, quality: Quality): Room {
 
   const d = door(mats);
   d.position.set(0, 0, D); d.rotation.y = Math.PI;
-  const win = nightWindow(mats);
+  const win = nightWindow(mats, Math.PI / 2);
   win.position.set(-W, 1.75, -1.3); win.rotation.y = Math.PI / 2;
   proj.object.position.set(0, 2.42, D); proj.object.rotation.y = Math.PI;
   group.add(d, win, proj.object);

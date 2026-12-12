@@ -6,6 +6,8 @@ import { PALETTE, type Prop } from '../prop';
 export interface TvProp extends Prop {
   /** Redraws the static. `level` 0..1 is the tube's brightness. */
   flicker(level: number): void;
+  /** Shows the music programme: bars that bounce with the tune. `pulse` 0..1 is how fresh the beat is. */
+  programme(level: number, time: number, pulse: number): void;
 }
 
 /** A 1960s wood-cabinet television on splayed legs. Faces +Z. */
@@ -37,6 +39,19 @@ export function tv(mats: Materials): TvProp {
     object: g,
     boxes: [{ x: 0, z: 0, w: 1.3, d: 0.6, h: 1.0 }],
     seats: [],
+    programme(level: number, time: number, pulse: number) {
+      ctx.fillStyle = '#10131c'; ctx.fillRect(0, 0, 64, 48);
+      for (let i = 0; i < 9; i++) {
+        const h = 6 + (14 + 12 * pulse) * (0.5 + 0.5 * Math.sin(time * (2.1 + i * 0.37) + i * 1.7));
+        ctx.fillStyle = i % 3 === 0 ? '#e9b45a' : '#cfc7b2';
+        ctx.fillRect(5 + i * 6, 42 - h, 4, h);
+      }
+      // A little snow over the picture: it is still an old set.
+      ctx.fillStyle = 'rgba(255,255,255,.14)';
+      for (let i = 0; i < 40; i++) ctx.fillRect(Math.random() * 64, Math.random() * 48, 1, 1);
+      tex.needsUpdate = true;
+      tube.color.setScalar(0.05 + 1.5 * level);
+    },
     flicker(level: number) {
       const d = image.data;
       for (let i = 0; i < d.length; i += 4) {

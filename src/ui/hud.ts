@@ -3,6 +3,7 @@ import type { Action, Bindings } from '../core/bindings';
 import { labelFor, type Layout } from '../core/keyboard-layout';
 import { icon, type IconName } from './icons';
 import { Menu, type MenuActions } from './menu';
+import { People } from './people';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: HTMLElement): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -25,7 +26,16 @@ export class Hud {
   private promptText: HTMLElement;
   private readout: HTMLElement;
   private sitLabel: HTMLElement;
-  private swapItem: HTMLElement;
+  private soundLabel: HTMLElement;
+  private muteButton: HTMLButtonElement;
+  private slider: HTMLInputElement;
+  private isMuted = false;
+  private lockLabel: HTMLElement;
+  private lockItem: HTMLElement;
+  private chatItem: HTMLElement;
+  private micLabel: HTMLElement;
+  private micItem: HTMLElement;
+  readonly people: People;
   private net: HTMLElement;
   private keyEls: { node: HTMLElement; action: Action }[] = [];
   private layout: Layout = 'qwerty';
@@ -33,7 +43,12 @@ export class Hud {
   readonly menu: Menu;
   private inviteButton: HTMLButtonElement;
 
-  constructor(parent: HTMLElement, private bindings: Bindings, actions: MenuActions) {
+  /** Where the chat mounts. */
+  get element(): HTMLElement {
+    return this.root;
+  }
+
+  constructor(parent: HTMLElement, private bindings: Bindings, actions: MenuActions, onSound: (volume: number, muted: boolean) => void, onVoice: (i: number, volume: number, muted: boolean) => void) {
     this.root = el('div', 'hud', parent);
     this.title = el('div', 'title', this.root);
     el('div', 'title-kicker', this.title).textContent = 'Doors open at midnight';
@@ -49,6 +64,18 @@ export class Hud {
     this.inviteButton.type = 'button';
     this.inviteButton.textContent = 'Copy invite link';
     this.inviteButton.addEventListener('click', () => actions.copyLink());
+    // Sound is each person's own: set here, kept for next time.
+    const sound = el('div', 'sound', this.paused);
+    this.muteButton = el('button', 'sound-mute', sound);
+    this.muteButton.type = 'button';
+    this.slider = el('input', 'sound-slider', sound);
+    this.slider.type = 'range'; this.slider.min = '0'; this.slider.max = '100'; this.slider.step = '5';
+    this.slider.ariaLabel = 'Volume';
+    this.soundLabel = el('span', 'sound-value', sound);
+    this.slider.addEventListener('input', () => onSound(Number(this.slider.value) / 100, false));
+    this.muteButton.addEventListener('click', () => onSound(Number(this.slider.value) / 100, !this.isMuted));
+    el('span', 'sound-what', sound).textContent = 'Film and music';
+    this.people = new People(this.paused, onVoice);
 
     this.strip = el('div', 'strip', this.root);
     this.group('walk', 'Move', ['forward', 'left', 'back', 'right']);
@@ -58,8 +85,12 @@ export class Hud {
     this.sitLabel = this.group('armchair', 'Sit', ['interact']);
     this.group('reel', 'Show', ['show']);
     this.group('share', 'Share screen', ['share']);
+    this.lockLabel = this.group('lock', 'Anyone shares', ['lock']);
+    this.lockItem = this.lockLabel.parentElement!;
     this.group('eye', 'View', ['view']);
-    this.swapItem = this.group('guests', 'Guest', ['guest']).parentElement!;
+    this.chatItem = this.group('chat', 'Chat', ['chat']).parentElement!;
+    this.micLabel = this.group('mic', 'Mic off', ['mic']);
+    this.micItem = this.micLabel.parentElement!;
     this.group('fullscreen', 'Fullscreen', ['fullscreen']);
 
     this.prompt = el('div', 'prompt', this.root);
@@ -69,6 +100,7 @@ export class Hud {
     this.net = el('div', 'net', this.root);
     this.setLayout('qwerty');
     this.setOnline(false);
+    this.setHost(false, false);
   }
 
   private keycap(action: Action, parent: HTMLElement): HTMLElement {
@@ -125,16 +157,39 @@ export class Hud {
     this.prompt.classList.add('on');
   }
 
+  setMic(on: boolean): void {
+    this.micLabel.textContent = on ? 'Mic on' : 'Mic off';
+    this.micItem.classList.toggle('live', on);
+  }
+
+  /** The host alone sees the key that decides who may share a screen. */
+  setHost(host: boolean, locked: boolean): void {
+    this.lockItem.style.display = host ? '' : 'none';
+    this.lockLabel.textContent = locked ? 'Host shares only' : 'Anyone shares';
+  }
+
+  /** Shows how loud the film's sound is set. */
+  setSound(volume: number, muted: boolean): void {
+    this.isMuted = muted;
+    this.slider.value = String(Math.round(volume * 100));
+    this.soundLabel.textContent = muted ? 'Muted' : `${Math.round(volume * 100)}%`;
+    this.muteButton.replaceChildren(icon(muted ? 'muted' : 'sound'));
+    this.muteButton.ariaLabel = muted ? 'Unmute' : 'Mute';
+    this.paused.classList.toggle('is-muted', muted);
+  }
+
   /** The room's status line: its code, who is here, what went wrong. Empty hides it. */
   setNet(text: string): void {
     this.net.textContent = text;
     this.net.classList.toggle('on', text !== '');
   }
 
-  /** Swapping guests is for playing alone; in a shared room everyone keeps their own. */
+  /** A shared room offers its invite link on the pause screen. */
   setOnline(online: boolean): void {
-    this.swapItem.style.display = online ? 'none' : '';
     this.inviteButton.style.display = online ? '' : 'none';
+    this.chatItem.style.display = online ? '' : 'none';
+    this.micItem.style.display = online ? '' : 'none';
+    this.root.classList.toggle('online', online);
   }
 
   setReadout(text: string | null): void {

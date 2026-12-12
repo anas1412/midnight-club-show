@@ -75,3 +75,35 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; }
 .menu-note { min-height: 1.4em; margin-top: .7em; font: italic 400 .95em Georgia, serif; color: var(--amber); }
 .paused-invite { font-size: .3em; margin-top: 1.6em; }
 .hud[data-state='paused'] .paused-invite { pointer-events: auto; }
+
+/* Sound: a mute button and a slider on the pause screen. */
+.sound { display: flex; align-items: center; gap: .9em; margin-top: 1.4em; font: 400 .34em Georgia, serif; letter-spacing: .12em; }
+.hud[data-state='paused'] .sound { pointer-events: auto; }
+.sound-mute { display: grid; place-items: center; width: 2.4em; height: 2.4em; font-size: 1.2em; color: var(--brass); background: none; border: 1px solid #c9a24b66; border-radius: 50%; cursor: pointer; }
+.sound-mute:hover, .sound-mute:focus-visible { color: var(--amber); border-color: var(--amber); outline: none; }
+.sound-slider { width: 13em; accent-color: var(--brass); cursor: pointer; }
+.is-muted .sound-slider { opacity: .45; }
+.sound-value { min-width: 4em; text-align: left; color: var(--paper); text-transform: uppercase; }
+
+/* Chat: recent lines in the corner, and a line to type in. */
+.chat { position: absolute; left: 2vw; bottom: 9vh; width: min(34em, 42vw); font-size: clamp(13px, 1.05vw, 17px); opacity: 0; transition: opacity .4s; }
+.hud.online[data-state='room'] .chat, .hud.online[data-state='paused'] .chat { opacity: 1; }
+.hud.watching .chat:not(.typing) { opacity: 0; }
+.chat-line { margin-top: .25em; text-shadow: 0 1px 6px #000, 0 0 2px #000; transition: opacity 1.5s; overflow-wrap: anywhere; }
+.chat-line b { color: var(--brass); font-weight: 700; }
+.chat-line.old { opacity: 0; }
+.chat.typing .chat-line.old { opacity: .75; }
+.chat-notice { font-style: italic; color: var(--amber); }
+.chat-field { display: none; width: 100%; box-sizing: border-box; margin-top: .5em; font: inherit; color: var(--paper); background: #000a; border: 0; border-bottom: 2px solid var(--brass); padding: .35em .5em; outline: none; user-select: text; }
+.chat.typing .chat-field { display: block; pointer-events: auto; }
+
+/* Who is in the room, each with their own volume. */
+.sound-what { opacity: .7; text-transform: uppercase; }
+.people { margin-top: 1.6em; font: 400 .34em Georgia, serif; letter-spacing: .12em; display: grid; gap: .55em; justify-items: start; }
+.hud[data-state='paused'] .people { pointer-events: auto; }
+.people-title { font-style: italic; color: var(--amber); letter-spacing: .04em; }
+.people-row { display: flex; align-items: center; gap: .9em; }
+.people-name { min-width: 11em; text-transform: uppercase; color: var(--paper); transition: color .15s; }
+.people-row.speaking .people-name { color: var(--amber); }
+.people-row .sound-mute { font-size: 1em; }
+.strip-item.live .icon { color: #ff6a55; }

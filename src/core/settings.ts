@@ -7,12 +7,17 @@ export interface Settings {
   /** 'auto' follows the detected keyboard. */
   layout: 'auto' | Layout;
   music: boolean;
+  /** Loudness of the film's sound, 0..1. */
+  volume: number;
+  muted: boolean;
+  /** How loud each other person's voice is played here, by guest name. */
+  voices: Record<string, { volume: number; muted: boolean }>;
   /** Animate characters at 12 poses a second, like stop motion. */
   stepped: boolean;
 }
 
 const KEY = 'midnight-club-show.settings.v1';
-const DEFAULTS: Settings = { quality: 'medium', layout: 'auto', music: true, stepped: false };
+const DEFAULTS: Settings = { quality: 'medium', layout: 'auto', music: true, volume: 0.7, muted: false, voices: {}, stepped: false };
 
 export function loadSettings(): Settings {
   try {

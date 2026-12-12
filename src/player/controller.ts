@@ -18,10 +18,17 @@ const REST = { x: 0, z: 0 };
 export class Player {
   x: number; z: number; yaw: number;
   seat: Seat | null = null;
+  /** Whether somebody is playing this guest. A guest nobody plays is not in the room at all. */
+  present = false;
+  private spawn: { x: number; z: number; yaw: number };
   /** Everyone else in the room. */
   others: Player[] = [];
   /** Set while someone in another browser plays this guest: where they last said they were. */
   remote: { x: number; z: number; yaw: number; speed: number; gazeYaw: number; gazePitch: number } | null = null;
+  /** How loudly this guest is speaking, 0..1. */
+  talking = 0;
+  /** Set while the player is watching the film full-window: the guest stays exactly where they are. */
+  still = false;
   /** Whether this is the guest the player is controlling. */
   active = false;
   private speed = 0;
@@ -35,7 +42,20 @@ export class Player {
     private boxes: readonly Box[], private bounds: Bounds, private seats: Seat[],
     spawn: { x: number; z: number; yaw: number },
   ) {
+    this.spawn = spawn;
     this.x = spawn.x; this.z = spawn.z; this.yaw = spawn.yaw;
+  }
+
+  /** Brings the guest into the room, or takes them out of it: off their seat and back to the door. */
+  setPresent(present: boolean): void {
+    if (this.present === present) return;
+    this.present = present;
+    this.character.group.visible = present;
+    if (present) return;
+    this.setSeat(null);
+    this.remote = null;
+    this.speed = 0; this.rising = 0;
+    this.x = this.spawn.x; this.z = this.spawn.z; this.yaw = this.spawn.yaw;
   }
 
   /** Hands the keyboard and camera to this guest. */
@@ -88,6 +108,7 @@ export class Player {
 
   /** `watch` is what a guest who is not being controlled looks at. */
   update(dt: number, watch?: Vector3): void {
+    if (!this.present) return;
     const before = this.yaw;
     const far = this.remote;
     if (far && !this.seat) {
@@ -110,7 +131,7 @@ export class Player {
       this.z = lerp(this.z, this.riseTo.z, k);
       this.speed = 0.5;
     } else {
-      const a = this.active ? this.input.axis() : REST, len = Math.hypot(a.x, a.z);
+      const a = this.active && !this.still ? this.input.axis() : REST, len = Math.hypot(a.x, a.z);
       let goal = 0;
       if (len > 0) {
         const sy = Math.sin(this.view.yaw), cy = Math.cos(this.view.yaw);
@@ -121,7 +142,7 @@ export class Player {
         const p = { x: this.x + wx * this.speed * dt, z: this.z + wz * this.speed * dt };
         const r = this.character.radius;
         // Other guests on their feet are solid too; furniture has the last word.
-        pushApart(p, r, this.others.filter((o) => !o.seat).map((o) => ({ x: o.x, z: o.z, r: o.character.radius })));
+        pushApart(p, r, this.others.filter((o) => o.present && !o.seat).map((o) => ({ x: o.x, z: o.z, r: o.character.radius })));
         pushOut(p, r, this.boxes, this.bounds);
         // Speed is what was actually covered, so walking into a wall does not moonwalk.
         const moved = Math.hypot(p.x - this.x, p.z - this.z) / Math.max(dt, 1e-4);
@@ -134,6 +155,7 @@ export class Player {
     m.speed = this.speed;
     m.turn = clamp(angleDelta(before, this.yaw) / Math.max(dt, 1e-4), -6, 6);
     m.seated = this.seat !== null;
+    m.talking = this.talking;
     if (this.seat) { m.seatHeight = this.seat.y; m.tailCurl = this.seat.tail; m.seatWidth = this.seat.width; }
     if (far) {
       m.gazeYaw = far.gazeYaw;

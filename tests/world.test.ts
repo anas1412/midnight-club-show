@@ -3,7 +3,10 @@ import { StateMachine } from '../src/core/state';
 import { nearestFreeSeat, standPoint, type Seat } from '../src/player/seats';
 import { boxAt, castArm, overlaps, pushApart, pushOut, type Bounds } from '../src/world/colliders';
 import { contain } from '../src/show/share';
-import { isMessage, pickFree, roomCode, validCode } from '../src/net/protocol';
+import { pitch, position } from '../src/show/music';
+import { tidy } from '../src/ui/chat';
+import { loudness } from '../src/net/voice';
+import { isMessage, pickFree, roomCode, successors, validCode } from '../src/net/protocol';
 import { FIXTURES, STANDING } from '../src/world/layout';
 
 const bounds: Bounds = { halfWidth: 4.5, halfDepth: 4, height: 3.1 };
@@ -12,6 +15,13 @@ describe('room protocol', () => {
   it('gives a newcomer the first guest nobody plays', () => {
     expect(pickFree([0, 1, 3], 9)).toBe(2);
     expect(pickFree([0, 1], 2)).toBe(-1);
+  });
+  it('lines up the same successors in every browser when the host goes', () => {
+    expect(successors([4, 0, 2, 7], 0)).toEqual([2, 4, 7]);
+    expect(successors([7, 2, 4, 0], 0)).toEqual([2, 4, 7]);
+    expect(successors([3], 3)).toEqual([]);
+    expect(isMessage({ t: 'welcome', you: 1, taken: [0], sharing: -1, host: 0, lock: true, ids: [[0, 'abc']] })).toBe(true);
+    expect(isMessage({ t: 'lock', on: 'yes' })).toBe(false);
   });
   it('makes room codes that pass its own check', () => {
     for (let i = 0; i < 50; i++) expect(validCode(roomCode())).toBe(true);
@@ -22,12 +32,39 @@ describe('room protocol', () => {
     expect(isMessage({ t: 'state', s })).toBe(true);
     expect(isMessage({ t: 'state', s: { ...s, x: Infinity } })).toBe(false);
     expect(isMessage({ t: 'state', s: { ...s, i: -1 } })).toBe(false);
-    expect(isMessage({ t: 'welcome', you: 1, taken: ['x'], sharing: -1 })).toBe(false);
+    expect(isMessage({ t: 'welcome', you: 1, taken: ['x'], sharing: -1, host: 0, lock: false, ids: [] })).toBe(false);
     expect(isMessage({ t: 'hello', taken: [0, 3] })).toBe(true);
     expect(isMessage({ t: 'pick', i: 2 })).toBe(true);
     expect(isMessage({ t: 'pick', i: -1 })).toBe(false);
     expect(isMessage({ t: 'nonsense' })).toBe(false);
     expect(isMessage(null)).toBe(false);
+  });
+});
+
+describe('chat and music', () => {
+  it('tidies a typed line and drops an empty one', () => {
+    expect(tidy('  hello   there \n friend ')).toBe('hello there friend');
+    expect(tidy('   ')).toBe('');
+    expect(tidy('x'.repeat(500))).toHaveLength(200);
+    expect(isMessage({ t: 'chat', by: 1, text: 'hi' })).toBe(true);
+    expect(isMessage({ t: 'chat', by: 1, text: '' })).toBe(false);
+    expect(isMessage({ t: 'chat', by: 1, text: 'x'.repeat(201) })).toBe(false);
+  });
+  it('reads speech as loud and room hiss as silence', () => {
+    expect(loudness(new Float32Array(256).fill(0.005))).toBe(0);
+    expect(loudness(new Float32Array(256).fill(0.2))).toBe(1);
+    expect(isMessage({ t: 'join', i: 2, id: 'abc' })).toBe(true);
+    expect(isMessage({ t: 'join', i: 2 })).toBe(false);
+  });
+  it('tunes notes to concert pitch', () => {
+    expect(pitch('A4')).toBeCloseTo(440);
+    expect(pitch('C4')).toBeCloseTo(261.63, 1);
+    expect(pitch('F#3')).toBeCloseTo(185, 0);
+  });
+  it('puts every browser on the same bar of the tune', () => {
+    expect(position(0)).toEqual({ bar: 0, beat: 0, into: 0 });
+    expect(position(520 * 4).bar).toBe(1);
+    expect(position(520 * 4).beat).toBe(1);
   });
 });
 

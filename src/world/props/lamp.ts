@@ -46,9 +46,10 @@ export function lamp(mats: Materials, shadowSize: number): LampProp {
     boxes: [{ x: 0, z: 0, w: 0.4, d: 0.4, h: 1.75 }],
     seats: [],
     setLevel(level: number) {
-      pool.intensity = 75 * level;
-      glow.intensity = 10 * level;
-      shadeMat.emissiveIntensity = 0.15 + 1.5 * level;
+      pool.intensity = 30 * level;
+      glow.intensity = 4.5 * level;
+      // Kept under the level where the shade blooms to white: a dim bulb behind cloth.
+      shadeMat.emissiveIntensity = 0.1 + 0.5 * level;
       bulb.color.set(AMBER).multiplyScalar(0.4 + 6 * level);
     },
   };

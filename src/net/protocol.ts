@@ -10,22 +10,36 @@ export interface GuestState {
   gy: number; gp: number;
 }
 
+/**
+ * Goes up whenever the messages change. A host and a guest on different numbers cannot
+ * understand each other, which happens when one of them has an older copy of the page open.
+ */
+export const PROTOCOL = 5;
+
 export type Message =
   /** Host to someone at the door: which guests are already taken. Sent again if their pick was just taken. */
-  | { t: 'hello'; taken: number[] }
+  | { t: 'hello'; v?: number; taken: number[] }
   /** Someone at the door asks to play guest `i`. */
-  | { t: 'pick'; i: number }
+  | { t: 'pick'; v?: number; i: number }
+  /** Host to someone at the door whose copy of the game is a different version. */
+  | { t: 'mismatch' }
   /** Host to a newcomer: the guest is yours, and who else is here. */
-  | { t: 'welcome'; you: number; taken: number[]; sharing: number }
+  | { t: 'welcome'; you: number; taken: number[]; sharing: number; host: number; lock: boolean; ids: [number, string][] }
   /** Host to a newcomer when every guest is taken. */
   | { t: 'full' }
   | { t: 'state'; s: GuestState }
-  | { t: 'join'; i: number }
+  /** `id` is the newcomer's address, so the others can open a voice link to them. */
+  | { t: 'join'; i: number; id: string }
   | { t: 'leave'; i: number }
   /** Guest `by` started (`on`) or stopped sharing a screen. */
-  | { t: 'share'; on: boolean; by: number };
+  | { t: 'share'; on: boolean; by: number }
+  /** Guest `by` said something. */
+  | { t: 'chat'; by: number; text: string }
+  /** Host to everyone: only the host may share a screen (`on`), or anyone may. */
+  | { t: 'lock'; on: boolean };
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const address = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 80;
 const index = (v: unknown): v is number => num(v) && Number.isInteger(v) && v >= -1 && v < 64;
 
 /** Checks something received from another browser before it is trusted. */
@@ -33,11 +47,15 @@ export function isMessage(v: unknown): v is Message {
   if (typeof v !== 'object' || v === null) return false;
   const m = v as Record<string, unknown>;
   switch (m.t) {
-    case 'full': return true;
+    case 'full': case 'mismatch': return true;
     case 'hello': return Array.isArray(m.taken) && m.taken.length < 64 && m.taken.every((n) => index(n) && n >= 0);
-    case 'join': case 'leave': case 'pick': return index(m.i) && m.i >= 0;
+    case 'leave': case 'pick': return index(m.i) && m.i >= 0;
+    case 'join': return index(m.i) && m.i >= 0 && address(m.id);
     case 'share': return typeof m.on === 'boolean' && index(m.by) && m.by >= 0;
-    case 'welcome': return index(m.you) && m.you >= 0 && index(m.sharing) && Array.isArray(m.taken) && m.taken.length < 64 && m.taken.every((n) => index(n) && n >= 0);
+    case 'lock': return typeof m.on === 'boolean';
+    case 'chat': return index(m.by) && m.by >= 0 && typeof m.text === 'string' && m.text.length > 0 && m.text.length <= 200;
+    case 'welcome': return index(m.you) && m.you >= 0 && index(m.sharing) && index(m.host) && m.host >= 0 && typeof m.lock === 'boolean'
+      && Array.isArray(m.ids) && m.ids.length < 64 && m.ids.every((p) => Array.isArray(p) && p.length === 2 && index(p[0]) && p[0] >= 0 && address(p[1])) && Array.isArray(m.taken) && m.taken.length < 64 && m.taken.every((n) => index(n) && n >= 0);
     case 'state': {
       const s = m.s as Record<string, unknown> | null;
       return typeof s === 'object' && s !== null && index(s.i) && s.i >= 0 && index(s.seat)
@@ -53,6 +71,11 @@ export function pickFree(taken: Iterable<number>, count: number): number {
   const used = new Set(taken);
   for (let i = 0; i < count; i++) if (!used.has(i)) return i;
   return -1;
+}
+
+/** Who reopens the room when the host goes, in order: the remaining guests, lowest first. Every browser works out the same line. */
+export function successors(everyone: Iterable<number>, gone: number): number[] {
+  return [...new Set(everyone)].filter((i) => i !== gone).sort((a, b) => a - b);
 }
 
 // No 0/O or 1/I/L: a code gets read aloud and typed.

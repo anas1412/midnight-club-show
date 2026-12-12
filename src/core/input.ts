@@ -30,6 +30,8 @@ export class Input {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    // Keys typed into a text field are words, not commands.
+    if (e.target instanceof HTMLInputElement) return;
     const hint = inferLayout(e.code, e.key);
     if (hint) for (const fn of this.layoutListeners) fn(hint);
     const action = this.bindings.actionFor(e.code);

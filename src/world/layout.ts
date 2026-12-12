@@ -23,11 +23,11 @@ export const FIXTURES = [
   { x: -4.36, z: -1.3, w: 0.28, d: 2.1, h: 2.9 },
 ];
 
-/** Where guests who are not seated stand when the room opens. */
+/** Where each guest of the cast steps in: two rows inside the door, facing the screen. */
 export const STANDING = [
-  { x: 0, z: 2.7, yaw: Math.PI }, { x: -2.0, z: -2.1, yaw: 0.9 }, { x: 2.3, z: -2.0, yaw: -0.9 },
-  { x: -0.9, z: -2.3, yaw: 0.35 }, { x: 0.9, z: -2.3, yaw: -0.35 },
-];
+  { x: 0, z: 2.7 }, { x: -1.2, z: 2.7 }, { x: 1.2, z: 2.7 }, { x: -2.4, z: 2.7 }, { x: 2.4, z: 2.7 },
+  { x: -0.6, z: 3.4 }, { x: 0.6, z: 3.4 }, { x: -1.8, z: 3.4 }, { x: 1.8, z: 3.4 },
+].map((p) => ({ ...p, yaw: Math.PI }));
 
 /** Where the player walks in. */
 export const SPAWN = { x: 0, z: 2.7, yaw: Math.PI };

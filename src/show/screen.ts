@@ -24,9 +24,11 @@ export interface ShowScreen {
 export function showScreen(mats: Materials): ShowScreen {
   const g = new Group();
   const { width: W, height: H, y: Y } = SCREEN;
+  // The cloth hangs clear of the wall's panelling and rail, which stand up to 0.055 off the wall.
+  // Level with them, the two fought for the same pixels along the bottom edge.
   add(g, rbox(W + 0.3, 0.12, 0.12, 0.03), mats.wood(0x1b1410, 0.6), { y: Y + H / 2 + 0.13, z: 0.07 });
-  add(g, new PlaneGeometry(W + 0.12, H + 0.14), mats.felt(0x12100e), { y: Y, z: 0.05, cast: false });
-  add(g, new CylinderGeometry(0.022, 0.022, W + 0.2, 12), mats.iron, { y: Y - H / 2 - 0.085, z: 0.055, rz: Math.PI / 2 });
+  add(g, new PlaneGeometry(W + 0.12, H + 0.14), mats.felt(0x12100e), { y: Y, z: 0.066, cast: false });
+  add(g, new CylinderGeometry(0.022, 0.022, W + 0.2, 12), mats.iron, { y: Y - H / 2 - 0.085, z: 0.072, rz: Math.PI / 2 });
 
   const canvas = document.createElement('canvas');
   canvas.width = 640; canvas.height = 360;
@@ -44,7 +46,7 @@ export function showScreen(mats: Materials): ShowScreen {
 
   mergeStatic(g);
   // Added after the merge: this one changes shape to fit whatever is shared.
-  const picture = add(g, new PlaneGeometry(W, H), film, { y: Y, z: 0.056, cast: false });
+  const picture = add(g, new PlaneGeometry(W, H), film, { y: Y, z: 0.072, cast: false });
   let share: ScreenShare | null = null, live: VideoTexture | null = null;
 
   let lastFrame = -1;
@@ -95,7 +97,8 @@ export function showScreen(mats: Materials): ShowScreen {
       const flicker = share ? 1 : 0.94 + 0.06 * Math.sin(time * 71) * Math.sin(time * 13);
       film.emissiveIntensity = 1.05 * level * flicker;
       film.color.setScalar(0.62 * (1 - level));
-      spill.intensity = 16 * level * flicker;
+      // Enough to pick the audience out of the dark, not enough to light the room.
+      spill.intensity = 6 * level * flicker;
     },
   };
 }
