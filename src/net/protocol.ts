@@ -1,0 +1,70 @@
+/** What every browser in a room tells the others about its guest. Sent many times a second. */
+export interface GuestState {
+  /** Which guest in the cast this is. */
+  i: number;
+  x: number; z: number; yaw: number;
+  /** Index of the seat taken, or -1 when standing. */
+  seat: number;
+  speed: number;
+  /** Where the head is turned. */
+  gy: number; gp: number;
+}
+
+export type Message =
+  /** Host to someone at the door: which guests are already taken. Sent again if their pick was just taken. */
+  | { t: 'hello'; taken: number[] }
+  /** Someone at the door asks to play guest `i`. */
+  | { t: 'pick'; i: number }
+  /** Host to a newcomer: the guest is yours, and who else is here. */
+  | { t: 'welcome'; you: number; taken: number[]; sharing: number }
+  /** Host to a newcomer when every guest is taken. */
+  | { t: 'full' }
+  | { t: 'state'; s: GuestState }
+  | { t: 'join'; i: number }
+  | { t: 'leave'; i: number }
+  /** Guest `by` started (`on`) or stopped sharing a screen. */
+  | { t: 'share'; on: boolean; by: number };
+
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const index = (v: unknown): v is number => num(v) && Number.isInteger(v) && v >= -1 && v < 64;
+
+/** Checks something received from another browser before it is trusted. */
+export function isMessage(v: unknown): v is Message {
+  if (typeof v !== 'object' || v === null) return false;
+  const m = v as Record<string, unknown>;
+  switch (m.t) {
+    case 'full': return true;
+    case 'hello': return Array.isArray(m.taken) && m.taken.length < 64 && m.taken.every((n) => index(n) && n >= 0);
+    case 'join': case 'leave': case 'pick': return index(m.i) && m.i >= 0;
+    case 'share': return typeof m.on === 'boolean' && index(m.by) && m.by >= 0;
+    case 'welcome': return index(m.you) && m.you >= 0 && index(m.sharing) && Array.isArray(m.taken) && m.taken.length < 64 && m.taken.every((n) => index(n) && n >= 0);
+    case 'state': {
+      const s = m.s as Record<string, unknown> | null;
+      return typeof s === 'object' && s !== null && index(s.i) && s.i >= 0 && index(s.seat)
+        && num(s.x) && num(s.z) && num(s.yaw) && num(s.speed) && num(s.gy) && num(s.gp)
+        && Math.abs(s.x) < 100 && Math.abs(s.z) < 100;
+    }
+    default: return false;
+  }
+}
+
+/** The first guest nobody is playing, or -1 when the house is full. */
+export function pickFree(taken: Iterable<number>, count: number): number {
+  const used = new Set(taken);
+  for (let i = 0; i < count; i++) if (!used.has(i)) return i;
+  return -1;
+}
+
+// No 0/O or 1/I/L: a code gets read aloud and typed.
+const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+/** A short room code to put in an invite link. */
+export function roomCode(random: () => number = Math.random): string {
+  let code = '';
+  for (let i = 0; i < 6; i++) code += LETTERS[Math.floor(random() * LETTERS.length)];
+  return code;
+}
+
+export function validCode(code: string): boolean {
+  return /^[A-Z2-9]{6}$/.test(code);
+}

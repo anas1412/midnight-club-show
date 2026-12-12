@@ -1,0 +1,58 @@
+import { PerspectiveCamera, Vector3 } from 'three';
+import { clamp, damp } from '../core/math';
+import { castArm, type Bounds, type Box } from '../world/colliders';
+
+/**
+ * Third-person camera on a spring arm. The arm shortens when furniture or a
+ * wall is in the way, so the camera never ends up inside anything. Scrolling
+ * all the way in gives first person.
+ */
+export class FollowCamera {
+  yaw = 0;
+  pitch = 0.22;
+  /** Requested arm length; 0 is first person. */
+  zoom = 2.6;
+  private arm = 2.6;
+  private focus = new Vector3();
+  private ready = false;
+
+  constructor(readonly camera: PerspectiveCamera, private boxes: readonly Box[], private bounds: Bounds) {}
+
+  /** Jump straight to the next target instead of gliding there. */
+  snap(): void {
+    this.ready = false;
+  }
+
+  /** True while the camera is at the guest's eyes, when their own body must not be drawn. */
+  get inside(): boolean {
+    return this.arm < 0.45;
+  }
+
+  get firstPerson(): boolean {
+    return this.zoom < 0.4;
+  }
+
+  look(dx: number, dy: number, wheel: number): void {
+    this.yaw -= dx * 0.0026;
+    this.pitch = clamp(this.pitch + dy * 0.0022, -0.6, 1.1);
+    if (wheel) this.zoom = clamp(this.zoom + wheel * 0.55, 0, 4.2);
+    if (this.zoom < 0.9 && wheel < 0) this.zoom = 0;
+    if (this.zoom < 0.9 && wheel > 0) this.zoom = 1.2;
+  }
+
+  /** `eye` is the point to orbit: the character's head. */
+  update(dt: number, eye: Vector3): void {
+    if (!this.ready) { this.focus.copy(eye); this.ready = true; }
+    this.focus.lerp(eye, damp(14, dt));
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    // Unit vector from the head back to the camera.
+    const dir = { x: Math.sin(this.yaw) * cp, y: sp, z: Math.cos(this.yaw) * cp };
+    const reach = this.firstPerson ? 0 : castArm(this.focus, dir, this.zoom, this.boxes, this.bounds, 0.22);
+    // Glide in quickly and back out slowly. The arm never jumps, so turning beside a
+    // wall or a chair moves the camera in smoothly instead of teleporting it.
+    this.arm += (reach - this.arm) * damp(reach < this.arm ? 20 : 5, dt);
+    this.camera.position.set(this.focus.x + dir.x * this.arm, this.focus.y + dir.y * this.arm, this.focus.z + dir.z * this.arm);
+    // Always look along the view direction, so the picture is the same whether the arm is long or gone.
+    this.camera.lookAt(this.camera.position.x - dir.x, this.camera.position.y - dir.y, this.camera.position.z - dir.z);
+  }
+}

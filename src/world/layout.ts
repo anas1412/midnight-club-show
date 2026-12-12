@@ -1,0 +1,33 @@
+/** Where every piece of furniture stands. Metres; yaw 0 faces +Z, the screen wall is at -Z. */
+export interface Placement { prop: string; x: number; z: number; yaw: number }
+
+const toward = (x: number, z: number, tx: number, tz: number): number => Math.atan2(tx - x, tz - z);
+
+// Aisles: a metre down the middle between the futons, and at least 0.7 m between a futon and the chair beside it.
+export const LAYOUT: Placement[] = [
+  { prop: 'futon', x: -1.6, z: 1.25, yaw: Math.PI },
+  { prop: 'futon', x: 1.6, z: 1.25, yaw: Math.PI },
+  { prop: 'wingback', x: -3.35, z: -0.75, yaw: toward(-3.35, -0.75, 0, -4) },
+  { prop: 'armchair', x: 3.3, z: -0.75, yaw: toward(3.3, -0.75, 0, -4) },
+  { prop: 'tv', x: 3.45, z: -3.3, yaw: toward(3.45, -3.3, 0.5, 0.5) },
+  { prop: 'lampA', x: -3.9, z: -3.2, yaw: 0 },
+  { prop: 'lampB', x: 3.85, z: 1.6, yaw: 0 },
+  { prop: 'gramophone', x: 3.8, z: 3.3, yaw: toward(3.8, 3.3, 0, 0) },
+  { prop: 'bookshelf', x: 4.3, z: -1.6, yaw: -Math.PI / 2 },
+  { prop: 'phone', x: -3.9, z: 3.35, yaw: 0 },
+];
+
+/** Things fixed to the walls that stick into the room: solid to walkers and to the camera. w runs along X, d along Z. */
+export const FIXTURES = [
+  // The window on the left wall, with its sill and curtains.
+  { x: -4.36, z: -1.3, w: 0.28, d: 2.1, h: 2.9 },
+];
+
+/** Where guests who are not seated stand when the room opens. */
+export const STANDING = [
+  { x: 0, z: 2.7, yaw: Math.PI }, { x: -2.0, z: -2.1, yaw: 0.9 }, { x: 2.3, z: -2.0, yaw: -0.9 },
+  { x: -0.9, z: -2.3, yaw: 0.35 }, { x: 0.9, z: -2.3, yaw: -0.35 },
+];
+
+/** Where the player walks in. */
+export const SPAWN = { x: 0, z: 2.7, yaw: Math.PI };
