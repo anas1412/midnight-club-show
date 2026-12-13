@@ -30,8 +30,6 @@ interface Plate {
 /** Pixels painted per metre of plate: sharp from a couple of metres away. */
 const DENSITY = 1100;
 const AMBER = 0xffa64d;
-/** Where the plates are centred on the door, up and down: its middle, a little above the handle. */
-const MIDDLE = 1.12;
 const EDGE = new MeshStandardMaterial({ color: 0xb8923f, metalness: 0.9, roughness: 0.35, envMapIntensity: 3 });
 const PAPER_EDGE = new MeshStandardMaterial({ color: 0xd8ccb0, roughness: 0.95 });
 
@@ -92,16 +90,16 @@ function paint(p: Plate): void {
 }
 
 /**
- * The home screen, on the front door: brass plates screwed to its outer face, read from the
- * step. Point at one and click, or pick with the arrow keys and Enter; Escape steps back.
- * A slip of card pinned under them says what went wrong. Like the old menu, it only shows the
- * choices and reports them; the game decides.
+ * Brass plates on one of the hall's props (the guest book, the telephone's card, the notice
+ * board), centred on its face. While the player is at the prop, point at a plate and click, or
+ * pick with the arrow keys and Enter; Escape steps away. A slip of card pinned under them says
+ * what went wrong. It only shows the choices and reports them; the game decides.
  */
-export class DoorMenu {
+export class Plates {
   private plates: Plate[] = [];
   private note: Plate | null = null;
   private noteText = '';
-  private current: MenuStep = { step: 'loading', text: '' };
+  private current: MenuStep = { step: 'rest', title: '', hint: '' };
   private focus = -1;
   /** Which plates can be chosen, in reading order. */
   private choices: Plate[] = [];
@@ -110,8 +108,8 @@ export class DoorMenu {
   private ray = new Raycaster();
   private pointer = new Vector2();
   private hovered: Plate | null = null;
-  /** Whether the door is in front of the player and taking clicks and keys. */
-  active = true;
+  /** Whether the player is at this prop, and it takes clicks and keys. */
+  active = false;
 
   constructor(private face: Object3D, private camera: Camera, private canvas: HTMLCanvasElement, private bindings: Bindings, private act: MenuActions) {
     const aim = (e: MouseEvent): void => {
@@ -169,7 +167,7 @@ export class DoorMenu {
       const chosen = this.choices[this.focus]?.spec.run ?? this.primary;
       chosen?.();
       e.preventDefault();
-    } else if (e.code === 'Escape' && step !== 'home' && step !== 'loading') {
+    } else if (e.code === 'Escape') {
       this.act.back();
       e.preventDefault();
     } else if (step === 'pick' && (arrows === 'left' || arrows === 'right')) {
@@ -189,7 +187,7 @@ export class DoorMenu {
   }
 
   show(next: MenuStep): void {
-    if (next.step !== this.current.step) { this.focus = -1; if (next.step === 'code') this.code = ''; }
+    if (next.step !== this.current.step) { this.focus = -1; if (next.step === 'code') this.code = next.code ?? ''; }
     this.current = next;
     for (const p of this.plates) this.drop(p);
     this.plates = [];
@@ -199,24 +197,34 @@ export class DoorMenu {
     const rows: PlateSpec[][] = [];
     const button = (text: string, run: () => void, look: Look = 'brass', w = 0.66): PlateSpec => ({ look, text, w, h: look === 'small' ? 0.09 : 0.115, run });
     const label = (text: string, waiting = false): PlateSpec => ({ look: 'enamel', text, w: 0.68, h: text.includes('\n') ? 0.16 : 0.09, waiting });
-    const back = (): PlateSpec => button('Back', () => this.act.back(), 'small', 0.34);
-    if (next.step === 'loading') {
-      rows.push([label(next.text, true)]);
-    } else if (next.step === 'home') {
-      if (next.invitedTo) {
-        const go = (): void => this.act.join(next.invitedTo);
-        rows.push([button(`Join room ${next.invitedTo}`, go, 'main')]);
-        this.primary = go;
+    const back = (text = 'Step away'): PlateSpec => button(text, () => this.act.back(), 'small', 0.4);
+    if (next.step === 'rest') {
+      rows.push([label(next.title)], [{ look: 'paper', text: next.hint, w: 0.6, h: 0.08 }]);
+    } else if (next.step === 'host') {
+      rows.push([label('Sign the guest book')]);
+      rows.push([button('Open to all', () => this.act.hostAs(true), 'main')], [button('By invitation', () => this.act.hostAs(false))]);
+      rows.push([{ look: 'paper', text: 'Open rooms go up on the notice board', w: 0.6, h: 0.07 }], [back()]);
+      this.primary = () => this.act.hostAs(true);
+    } else if (next.step === 'rooms') {
+      rows.push([label("Tonight's rooms")]);
+      // The invited room first, then the rest as the board had them; full rooms cannot be chosen.
+      const rooms = [...next.rooms].sort((a, b) => Number(b.code === next.invited) - Number(a.code === next.invited)).slice(0, 5);
+      if (next.invited && !rooms.some((r) => r.code === next.invited)) rooms.unshift({ code: next.invited, guest: '', people: 0, full: false });
+      for (const r of rooms) {
+        const text = r.guest ? `${r.code} · ${r.guest}'s room · ${r.people} in` : `${r.code} · your invitation`;
+        rows.push([r.full ? { look: 'paper', text: `${text} · full`, w: 0.66, h: 0.09 } : button(text, () => this.act.join(r.code), r.code === next.invited ? 'main' : 'brass')]);
       }
-      rows.push([button('Play alone', () => this.act.solo())], [button('Host a room', () => this.act.host())], [button('Join a room', () => this.show({ step: 'code' }))]);
+      if (!rooms.length) rows.push([{ look: 'paper', text: 'The notice board is empty tonight', w: 0.6, h: 0.08 }]);
+      rows.push([back()]);
+      if (rooms[0] && !rooms[0].full) { const first = rooms[0].code; this.primary = () => this.act.join(first); }
     } else if (next.step === 'code') {
       const go = (): void => this.act.join(this.code);
-      rows.push([label('Room code')]);
+      rows.push([label('Ring a room')]);
       rows.push(Array.from({ length: 6 }, (_, i) => ({ look: 'tile' as const, text: this.code[i] ?? '', w: 0.088, h: 0.11 })));
-      rows.push([button('Knock', go, 'main')], [back()]);
+      rows.push([button('Ring', go, 'main')], [back('Hang up')]);
       this.primary = go;
     } else if (next.step === 'busy') {
-      rows.push([label(next.text, true)], [back()]);
+      rows.push([label(next.text, true)], [back('Hang up')]);
     } else if (next.step === 'pick') {
       const go = (): void => this.act.confirm();
       rows.push([label('Choose your guest')]);
@@ -224,15 +232,14 @@ export class DoorMenu {
       rows.push([button(next.go, go, 'main')], [back()]);
       this.primary = go;
     } else {
-      const go = (): void => this.act.enter();
+      const go = (): void => this.act.copyLink();
       rows.push([label('Your room is open')], [{ look: 'enamel', text: next.code, w: 0.5, h: 0.12 }]);
-      rows.push([button('Copy invite link', () => this.act.copyLink())], [button('Step inside', go, 'main')]);
-      rows.push([{ look: 'paper', text: next.link.replace(/^https?:\/\//, ''), w: 0.6, h: 0.07 }]);
+      rows.push([button('Copy invite link', go, 'main')], [{ look: 'paper', text: next.link.replace(/^https?:\/\//, ''), w: 0.6, h: 0.07 }], [back()]);
       this.primary = go;
     }
-    // The rows, each centred across the door, and the whole of them centred up and down it.
+    // The rows, each centred across the face, and the whole of them centred up and down it.
     const tall = rows.reduce((n, row) => n + Math.max(...row.map((s) => s.h)), 0) + 0.024 * (rows.length - 1);
-    let y = MIDDLE + tall / 2;
+    let y = tall / 2;
     for (const row of rows) {
       const h = Math.max(...row.map((s) => s.h)), gap = 0.016;
       const width = row.reduce((n, s) => n + s.w, 0) + gap * (row.length - 1);

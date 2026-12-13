@@ -23,7 +23,7 @@ describe('room protocol', () => {
     expect(successors([4, 0, 2, 7], 0)).toEqual([2, 4, 7]);
     expect(successors([7, 2, 4, 0], 0)).toEqual([2, 4, 7]);
     expect(successors([3], 3)).toEqual([]);
-    expect(isMessage({ t: 'welcome', you: 1, taken: [0], sharing: -1, host: 0, lock: true, show: true, channel: 0, ids: [[0, 'abc']] })).toBe(true);
+    expect(isMessage({ t: 'welcome', you: 1, taken: [0], sharing: -1, host: 0, lock: true, listed: false, show: true, channel: 0, ids: [[0, 'abc']] })).toBe(true);
     expect(isMessage({ t: 'lock', on: 'yes' })).toBe(false);
   });
   it('makes room codes that pass its own check', () => {

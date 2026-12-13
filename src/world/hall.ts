@@ -1,4 +1,4 @@
-import { BoxGeometry, CylinderGeometry, Group, SphereGeometry, type PointLight } from 'three';
+import { BoxGeometry, CylinderGeometry, Group, SphereGeometry, type Object3D, type PointLight } from 'three';
 import { add, rbox, turned, worldUV } from '../render/geometry';
 import type { Materials } from '../render/materials/library';
 import { mergeStatic } from '../render/merge';
@@ -21,10 +21,26 @@ export const HALL_BOUNDS: Bounds = {
 /** Where the telephone stands, in the back corner on the left. */
 export const PHONE = { x: HALL.x0 + 0.45, z: HALL.z0 + 0.5, yaw: Math.PI / 4 };
 
+/**
+ * The things in the hall a guest uses: where each stands, and where the guest stands to use it,
+ * facing it. Each has a face where its brass plates hang (see ui/plates.ts).
+ */
+export const PROPS = {
+  /** The guest book, open on a lectern against the back wall: sign it to open a room. */
+  book: { x: 0.55, z: HALL.z0 + 0.45, stand: { x: 0.55, z: HALL.z0 + 1.35, yaw: Math.PI } },
+  /** The telephone's card of numbers, on the back wall over it: ring a room by its code. */
+  phone: { x: HALL.x0 + 0.75, z: HALL.z0, stand: { x: HALL.x0 + 0.95, z: HALL.z0 + 1.2, yaw: Math.PI } },
+  /** The notice board on the back wall by the stairs: the rooms open to all tonight. */
+  board: { x: 2.45, z: HALL.z0, stand: { x: 2.45, z: HALL.z0 + 1.25, yaw: Math.PI } },
+} as const;
+export type PropName = keyof typeof PROPS;
+
 export interface Hall {
   group: Group;
   boxes: Box[];
   mirror: MirrorProp;
+  /** Where each prop's plates hang: local +z out of its face, +y up it. */
+  faces: Record<PropName, Object3D>;
   /** Shows or hides the hall: it is out of sight from the street with the door shut. */
   show(shown: boolean): void;
 }
@@ -69,6 +85,8 @@ export function buildHall(mats: Materials, quality: Quality, lantern: PointLight
   group.add(phone.object);
   for (const b of phone.boxes) boxes.push(boxAt(PHONE.x + b.x, PHONE.z + b.z, b.w, b.d, b.h, PHONE.yaw));
 
+  const faces = { book: lectern(mats, group, boxes), phone: phoneCard(mats, group), board: noticeBoard(mats, group) };
+
   // The lantern over the middle of the hall, round the light that hangs in it.
   const brass = mats.brass;
   const hang = new Group();
@@ -82,7 +100,7 @@ export function buildHall(mats: Materials, quality: Quality, lantern: PointLight
   lantern.position.set(hang.position.x, H - 0.7, hang.position.z);
 
   // Pictures on the left wall either side of the mirror, and one on the back wall.
-  const hangs: [number, number, number, number][] = [[x0, 1.75, 0.2, Math.PI / 2], [x0, 1.7, 3.0, Math.PI / 2], [cx - 1.4, 1.8, z0, 0]];
+  const hangs: [number, number, number, number][] = [[x0, 1.75, 0.2, Math.PI / 2], [x0, 1.7, 3.0, Math.PI / 2]];
   hangs.forEach(([x, y, z, yaw], i) => {
     const p = portrait(mats, 7 + i, i === 1);
     p.position.set(x, y, z); p.rotation.y = yaw;
@@ -91,7 +109,58 @@ export function buildHall(mats: Materials, quality: Quality, lantern: PointLight
 
   for (const clash of overlaps(boxes)) console.warn(`Hall layout: colliders ${clash[0]} and ${clash[1]} overlap`);
   mergeStatic(group);
-  return { group, boxes, mirror, show: shower(group) };
+  // The faces carry plates that change; they are kept out of the merge by being added after it.
+  for (const face of Object.values(faces)) group.add(face);
+  return { group, boxes, mirror, faces, show: shower(group) };
+}
+
+/** A face for plates: `scale` shrinks the door-sized plates to the prop. */
+function face(x: number, y: number, z: number, scale: number, tilt = 0): Group {
+  const f = new Group();
+  f.position.set(x, y, z);
+  f.rotation.x = -tilt;
+  f.scale.setScalar(scale);
+  f.userData.dynamic = true;
+  return f;
+}
+
+/** A walnut lectern with the guest book open on its sloping top. Returns the face over the book's pages. */
+function lectern(mats: Materials, g: Group, boxes: Box[]): Group {
+  const { x, z } = PROPS.book;
+  const walnut = mats.wood(PALETTE.walnut, 0.8), leather = mats.felt(PALETTE.oxblood);
+  add(g, turned([[0, 0], [0.22, 0], [0.22, 0.04], [0.06, 0.08], [0.045, 0.3], [0.06, 0.6], [0.04, 0.88], [0.09, 0.95], [0, 0.95]], 16), walnut, { x, z });
+  // The sloping top, tipped toward whoever stands before it.
+  const slope = 0.45;
+  const top = new Group();
+  top.position.set(x, 1.02, z + 0.02);
+  top.rotation.x = slope;
+  add(top, rbox(0.62, 0.04, 0.46, 0.01), walnut);
+  add(top, rbox(0.6, 0.02, 0.03, 0.006), walnut, { y: 0.03, z: 0.22 });
+  // The book: its cover, and the two pages fanned up from the spine.
+  add(top, rbox(0.56, 0.012, 0.38, 0.004), leather, { y: 0.026 });
+  for (const s of [-1, 1]) add(top, rbox(0.26, 0.02, 0.35, 0.003), mats.paper, { x: s * 0.135, y: 0.042, rz: s * 0.04, cast: false });
+  g.add(top);
+  boxes.push(boxAt(x, z, 0.62, 0.5, 1.1));
+  // The plates lie over the pages, facing up the slope.
+  return face(x, 1.02 + Math.cos(slope) * 0.06, z + 0.02 + Math.sin(slope) * 0.06, 0.4, Math.PI / 2 - slope);
+}
+
+/** A framed card of numbers on the wall over the telephone. Returns its face. */
+function phoneCard(mats: Materials, g: Group): Group {
+  const { x, z } = PROPS.phone;
+  const frame = mats.wood(PALETTE.mahogany, 0.8);
+  add(g, rbox(0.42, 0.5, 0.03, 0.01), frame, { x, y: 1.42, z: z + 0.015 });
+  add(g, rbox(0.37, 0.45, 0.01, 0.003), mats.paper, { x, y: 1.42, z: z + 0.031, cast: false });
+  return face(x, 1.42, z + 0.04, 0.5);
+}
+
+/** A cork notice board in a moulded frame, on the back wall. Returns its face. */
+function noticeBoard(mats: Materials, g: Group): Group {
+  const { x, z } = PROPS.board;
+  const frame = mats.wood(PALETTE.oak, 0.7), cork = mats.felt(0x8a6038);
+  add(g, rbox(1.0, 0.82, 0.04, 0.012), frame, { x, y: 1.5, z: z + 0.02 });
+  add(g, rbox(0.9, 0.72, 0.012, 0.004), cork, { x, y: 1.5, z: z + 0.04, cast: false });
+  return face(x, 1.5, z + 0.05, 0.62);
 }
 
 /**

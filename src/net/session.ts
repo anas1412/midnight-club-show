@@ -62,6 +62,8 @@ export class Session {
   hostIndex = -1;
   /** True when only the host may share a screen. */
   locked = false;
+  /** True when the room is up on the notice board for anyone to join; false when it is by invitation only. */
+  listed = false;
   /** Whether the show is running, as the host last said. */
   private showing = false;
   /** The television's channel, as last agreed. */
@@ -118,9 +120,9 @@ export class Session {
     return !this.online || this.isHost || !this.locked;
   }
 
-  /** Opens a room with this browser as host playing guest `me`. Resolves with the room code. */
-  host(me: number): Promise<string> {
-    this.me = me; this.code = roomCode();
+  /** Opens a room with this browser as host playing guest `me`, `listed` on the notice board or not. Resolves with the room code. */
+  host(me: number, listed: boolean): Promise<string> {
+    this.me = me; this.code = roomCode(); this.listed = listed;
     return this.open(CLAIM).then(() => this.code);
   }
 
@@ -239,7 +241,7 @@ export class Session {
     this.links.clear(); this.atDoor.clear(); this.heard.clear(); this.everyone.clear();
     if (this.stream && this.sharer !== this.me) this.on.screen(null);
     this.stream = null; this.sharer = -1;
-    this.isHost = false; this.me = -1; this.hostIndex = -1; this.locked = false;
+    this.isHost = false; this.me = -1; this.hostIndex = -1; this.locked = false; this.listed = false;
     this.asked = false; this.returning = false;
   }
 
@@ -330,7 +332,7 @@ export class Session {
         this.links.set(mine, conn);
         this.heard.set(mine, Date.now());
         this.everyone.add(mine);
-        void conn.send({ t: 'welcome', you: mine, taken: others, sharing: this.sharer, host: this.me, lock: this.locked, show: this.showing, channel: this.tuned, ids: [...this.ids] } satisfies Message);
+        void conn.send({ t: 'welcome', you: mine, taken: others, sharing: this.sharer, host: this.me, lock: this.locked, listed: this.listed, show: this.showing, channel: this.tuned, ids: [...this.ids] } satisfies Message);
         this.ids.set(mine, conn.peer);
         this.relay({ t: 'join', i: mine, id: conn.peer }, mine);
         this.linkVoices();
@@ -439,7 +441,7 @@ export class Session {
         this.pick(this.me);
       } else { this.on.door(data.taken, this.asked); this.asked = false; }
     } else if (data.t === 'welcome') {
-      this.me = data.you; this.hostIndex = data.host; this.locked = data.lock;
+      this.me = data.you; this.hostIndex = data.host; this.locked = data.lock; this.listed = data.listed;
       this.asked = false; this.returning = false;
       this.everyone = new Set([...data.taken, data.you]);
       this.ids = new Map(data.ids);

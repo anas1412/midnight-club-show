@@ -22,16 +22,18 @@ import { ScreenShare } from './show/share';
 import { CHANNELS } from './show/channels';
 import { loudnessAt, Tube } from './show/tube';
 import { loadPeer } from './net/peer-loader';
+import { announce, ANNOUNCE_EVERY, listRooms, withdraw } from './net/directory';
 import { Chat } from './ui/chat';
 import { Voice } from './net/voice';
 import { inviteLink, Session } from './net/session';
 import { validCode, type GuestState } from './net/protocol';
-import { DoorMenu } from './ui/door-menu';
+import { Plates } from './ui/plates';
 import { Hud } from './ui/hud';
-import type { MenuActions, MenuStep } from './ui/menu';
+import type { Listing, MenuActions, MenuStep } from './ui/menu';
+import type { PropName } from './world/hall';
 import './ui/hud.css';
 import { buildExterior, STREET } from './world/exterior';
-import { buildHall, HALL_BOUNDS } from './world/hall';
+import { buildHall, HALL_BOUNDS, PROPS } from './world/hall';
 import { DOOR, HALL, LAYOUT, MIRROR, PORCH, STAIR_PATH, STAIRS, UP } from './world/layout';
 import { houseLights } from './world/lights';
 import { frontDoor } from './world/props/fixtures';
@@ -90,19 +92,10 @@ const input = new Input(canvas);
 const gpu = new GpuTimer(renderer);
 let post = new Post(renderer, scene, camera, quality, gpu);
 
-// The menu is on the front door. What its choices do is filled in once the house is ready.
+// What the hall's props and the pause screen do; filled in once the house is ready.
 const menuActions: MenuActions = {
-  solo: () => {}, host: () => {}, join: () => {}, turn: () => {}, confirm: () => {},
-  copyLink: () => {}, enter: () => {}, back: () => {}, leave: () => {}, giveHost: () => {},
+  hostAs: () => {}, join: () => {}, turn: () => {}, confirm: () => {}, copyLink: () => {}, back: () => {}, leave: () => {}, giveHost: () => {},
 };
-const doorMenu = new DoorMenu(door.outside, camera, canvas, input.bindings, menuActions);
-let menuStep: MenuStep['step'] = 'loading';
-// Playing alone, hosting a room or joining one: chosen on the door.
-let mode: 'solo' | 'host' | 'join' = 'solo';
-/** Whether your guest is waiting on the step: from the first time a guest is chosen, and after walking out. */
-let porchGuest = false;
-const showMenu = (step: MenuStep): void => { menuStep = step.step; doorMenu.show(step); };
-showMenu({ step: 'loading', text: 'Lighting the lamps' });
 
 // The resolution only changes with the window: resizing rebuilds every render buffer, and doing it during play shows as a stutter.
 const resize = (): void => {
@@ -146,8 +139,7 @@ let arrival = 0, shotReady = false;
 const lookAt = new Vector3();
 /** Moves the street camera toward the framing for the menu step showing, with a slow breathing drift. */
 const streetCamera = (dt: number, time: number): void => {
-  const withGuest = porchGuest && (menuStep === 'pick' || menuStep === 'invite' || (menuStep === 'busy' && mode !== 'join'));
-  (withGuest ? shotOfGuest : shotAtDoor)(wanted);
+  shotOfGuest(wanted);
   if (!shotReady) { shot.from.copy(wanted.from); shot.at.copy(wanted.at); shotReady = true; }
   const k = damp(2.2, dt);
   shot.from.lerp(wanted.from, k);
@@ -193,7 +185,6 @@ const lightTheNight = (dt: number, house: number): void => {
 const streetFrame = (dt: number, time: number): void => {
   lightTheNight(dt, 1);
   streetCamera(dt, time);
-  doorMenu.update(dt, time);
   post.render(dt, time, 1, Math.min(1, time * 0.9));
 };
 let step: (dt: number, time: number) => void = streetFrame;
@@ -276,9 +267,22 @@ for (let i = 0; i < guestCount; i++) {
 }
 builder.close();
 for (const one of players) one.others = players.filter((p) => p !== one);
-let player = players[0];
+// The guest last chosen at the mirror waits at the door; the first time, the first guest does.
+let player = players.find((p) => p.character.name === settings.guest) ?? players[0];
 player.takeControl();
 const guest = player.character;
+// Each of the hall's props has its brass plates; only the one the player is at takes clicks and keys.
+const plates: Record<PropName, Plates> = {
+  book: new Plates(hall.faces.book, camera, canvas, input.bindings, menuActions),
+  phone: new Plates(hall.faces.phone, camera, canvas, input.bindings, menuActions),
+  board: new Plates(hall.faces.board, camera, canvas, input.bindings, menuActions),
+};
+const RESTING: Record<PropName, MenuStep> = {
+  book: { step: 'rest', title: 'Guest book', hint: 'Sign it to open a room' },
+  phone: { step: 'rest', title: 'Telephone', hint: 'Ring a room by its code' },
+  board: { step: 'rest', title: "Tonight's rooms", hint: 'Rooms open to all' },
+};
+for (const name of Object.keys(plates) as PropName[]) plates[name].show(RESTING[name]);
 progress(0.88, 'Warming up the projector');
 await prepareShaders(screen.spill);
 loaded.house = Math.round(performance.now() - started);
@@ -287,8 +291,6 @@ loaded.house = Math.round(performance.now() - started);
 // The game: menus, the shared room, and the frame loop.
 // ---------------------------------------------------------------------------------------------
 
-// The home screen: play alone, host or join, then choose a guest.
-const home = (): void => showMenu({ step: 'home', invitedTo: validCode(roomParam) ? roomParam : '' });
 const choose = (i: number): void => {
   player.active = false;
   player = players[i];
@@ -298,7 +300,6 @@ const choose = (i: number): void => {
 };
 /** Only guests somebody is playing are in the room: you, and whoever has joined. */
 const attend = (): void => players.forEach((p, i) => p.setPresent(p === player || (taken.has(i) && i !== dressing?.from)));
-const showPick = (): void => { porchGuest = true; showMenu({ step: 'pick', name: player.character.name, go: mode === 'host' ? 'Open the room' : 'Step inside' }); };
 /** The nearest guest nobody else plays, starting at `from` and stepping `by`. */
 const free = (from: number, by: number): number => {
   for (let n = 0, i = from; n < players.length; n++, i = (i + by + players.length) % players.length) if (!taken.has(i)) return i;
@@ -316,7 +317,11 @@ const wear = (i: number): void => {
   choose(i);
 };
 const showDressing = (note = ''): void => hud.setDressing(player.character.name, note);
-const stopDressing = (): void => { dressing = null; hud.setDressing(null); attend(); };
+const stopDressing = (): void => {
+  dressing = null; hud.setDressing(null); attend();
+  // Whoever you wear when you step away is who waits at the door next time.
+  if (settings.guest !== player.character.name) { settings.guest = player.character.name; saveSettings(settings); }
+};
 const atMirror = (): boolean => level === hallLevel && Math.hypot(player.x - MIRROR.stand.x, player.z - MIRROR.stand.z) < MIRROR.reach;
 /** At the bottom of the stairs in the hall, or at the top in the cinema. */
 const atStairs = (): 'up' | 'down' | null => {
@@ -393,8 +398,6 @@ const enterHouse = (): void => {
   player.standAt(PORCH.x, PORCH.z, player.character.group.rotation.y);
   goLevel(hallLevel);
   startWalk('in', wayIn({ x: PORCH.x, z: PORCH.z }, INSIDE_DOOR, INNER));
-  doorMenu.say('');
-  porchGuest = true;
 };
 /** Up the stairs from the hall, or down them from the cinema, from wherever the player stands near them. */
 const climb = (way: 'up' | 'down', then?: () => void): void => {
@@ -512,66 +515,152 @@ const finishWalk = (): void => {
     // Out on the step, with the door shut behind: the room is let go of now, after the others saw you leave.
     shot.from.copy(camera.position); shot.at.copy(lookAt); arrival = 1;
     if (session.online) session.close();
-    doorMenu.say('');
+    keepListed();
+    for (const name of Object.keys(plates) as PropName[]) plates[name].show(RESTING[name]);
     hud.setOnline(false); hud.setHost(false, false); hud.setRoom(null);
     voice.detachAll();
     taken.clear();
     for (const p of players) p.setPresent(false);
     attend();
     listPeople();
-    home();
   }
 };
-/** Calls off a walk in, when the room it was going into has gone: back to the step. */
-const cancelWalk = (): void => {
-  if (!walk) return;
-  walk = null;
-  doorWanted = false;
-  player.standAt(PORCH.x, PORCH.z, 0);
-};
 
-const stepInside = (): void => { doorMenu.say(''); input.lock(); enterHouse(); };
+// ---------------------------------------------------------------------------------------------
+// The hall's props. Step up to one and press E: the camera comes round to face it, the mouse is
+// let go so its plates can be clicked, and the guest stands still until you step away.
+// ---------------------------------------------------------------------------------------------
+
+/** The prop the player is using, if any. */
+let using: PropName | null = null;
+/** The prop that rang a room, while the call is under way: it shows how the call goes. */
+let calling: PropName | null = null;
+/** How far the camera has come round to the prop: 0 behind the guest, 1 facing the prop. */
+let usingView = 0;
+const propShot: Shot = { from: new Vector3(), at: new Vector3() };
+const PROP_PROMPTS: Record<PropName, string> = { book: 'Sign the guest book', phone: 'Use the telephone', board: 'Read the notice board' };
+const atProp = (): PropName | null => {
+  if (level !== hallLevel || player.seat) return null;
+  for (const name of Object.keys(PROPS) as PropName[]) {
+    const s = PROPS[name].stand;
+    if (Math.hypot(player.x - s.x, player.z - s.z) < 0.7) return name;
+  }
+  return null;
+};
+/** What a prop shows when the player steps up to it, given how things stand with the room. */
+const propStep = (name: PropName): MenuStep => {
+  const invited = validCode(roomParam) ? roomParam : '';
+  if (name === 'book') return session.online && session.isHost ? { step: 'invite', code: session.code, link: inviteLink(session.code) } : session.online ? { step: 'rest', title: 'Guest book', hint: `You are in room ${session.code}` } : { step: 'host' };
+  if (name === 'phone') return session.online ? { step: 'rest', title: 'Telephone', hint: `You are in room ${session.code}` } : { step: 'code', code: invited };
+  return { step: 'rooms', rooms: listings, invited };
+};
+const startUsing = (name: PropName): void => {
+  using = name;
+  const s = PROPS[name].stand;
+  player.standAt(s.x, s.z, s.yaw);
+  player.still = true;
+  const p = plates[name];
+  p.active = true;
+  p.say('');
+  p.show(propStep(name));
+  if (name === 'board') void refreshRooms();
+  // Framed square on: the plates (door-sized, scaled down to the prop) with the prop round them.
+  const face = hall.faces[name];
+  face.updateWorldMatrix(true, false);
+  face.getWorldPosition(propShot.at);
+  const out = new Vector3(0, 0, 1).transformDirection(face.matrixWorld);
+  const span = 0.75 * face.scale.x;
+  propShot.from.copy(propShot.at).addScaledVector(out, Math.max(0.6, backFor(span * 2.1, span * 1.8)));
+  input.unlock();
+};
+const stopUsing = (): void => {
+  if (!using) return;
+  const p = plates[using];
+  p.active = false;
+  p.say('');
+  if (calling !== using) p.show(RESTING[using]);
+  using = null;
+  player.still = false;
+  canvas.style.cursor = '';
+  input.lock();
+};
+/** Says a line on the prop in use, or on screen when no prop is. */
+const tell = (text: string): void => { if (using) plates[using].say(text); else hud.say(text); };
+
+// The open rooms on the notice board, fetched while the board is being read.
+let listings: Listing[] = [];
+const refreshRooms = async (): Promise<void> => {
+  listings = await listRooms();
+  if (using === 'board') plates.board.show(propStep('board'));
+};
+setInterval(() => { if (using === 'board') void refreshRooms(); }, 15000);
+// A room open to all stays up on the board while this browser hosts it, and comes down when it closes.
+let onBoard = '';
+const keepListed = (): void => {
+  const listed = session.online && session.isHost && session.listed && session.me >= 0;
+  if (onBoard && (!listed || onBoard !== session.code)) { withdraw(onBoard); onBoard = ''; }
+  if (!listed) return;
+  const people = Math.max(1, taken.size);
+  announce({ code: session.code, guest: players[session.me].character.name, people, full: people >= players.length });
+  onBoard = session.code;
+};
+setInterval(keepListed, ANNOUNCE_EVERY);
+addEventListener('pagehide', () => { if (onBoard) withdraw(onBoard); });
+
+const stepInside = (): void => {
+  if (walk || state.current !== 'title' || step !== frame) return;
+  input.lock();
+  enterHouse();
+  if (validCode(roomParam)) hud.say(`You are invited to room ${roomParam}: ring it from the telephone, or find it on the notice board.`);
+};
 const copyLink = (): void => {
   if (!session.code) return;
-  void navigator.clipboard.writeText(inviteLink(session.code)).then(
-    () => (state.current === 'title' ? doorMenu.say('Invite link copied') : hud.say('Invite link copied')),
-    () => (state.current === 'title' ? doorMenu.say('Could not copy the link') : hud.say('Could not copy the link')),
-  );
+  void navigator.clipboard.writeText(inviteLink(session.code)).then(() => tell('Invite link copied'), () => tell('Could not copy the link'));
 };
 Object.assign(menuActions, {
-  solo: () => { mode = 'solo'; doorMenu.say(''); showPick(); },
-  host: () => { mode = 'host'; doorMenu.say(''); showPick(); },
+  hostAs: (listed: boolean) => {
+    if (session.online) return;
+    const book = plates.book;
+    armVoice();
+    book.say('');
+    book.show({ step: 'busy', text: 'Opening the room' });
+    session.host(players.indexOf(player), listed).then(
+      (code) => {
+        hud.setOnline(true); netLine(); keepListed();
+        if (using === 'book') book.show({ step: 'invite', code, link: inviteLink(code) });
+        hud.say(listed ? `Room ${code} is open, and up on the notice board` : `Room ${code} is open, by invitation`);
+      },
+      () => { book.say('Could not open the room. Check the connection and try again.'); book.show({ step: 'host' }); },
+    );
+  },
   join: (code: string) => {
-    if (!validCode(code)) { doorMenu.say('A room code is six letters and numbers'); return; }
-    mode = 'join'; taken.clear();
-    doorMenu.say('');
-    showMenu({ step: 'busy', text: `Knocking at room ${code}` });
+    const from = using ?? 'phone', where = plates[from];
+    if (!validCode(code)) { where.say('A room code is six letters and numbers'); return; }
+    if (session.online) { where.say(`You are in room ${session.code} already`); return; }
+    calling = from;
+    taken.clear();
+    armVoice();
+    where.say('');
+    where.show({ step: 'busy', text: `Ringing room ${code}` });
     session.join(code);
   },
-  turn: (by: -1 | 1) => { const i = free((players.indexOf(player) + by + players.length) % players.length, by); if (i >= 0) { choose(i); showPick(); } },
+  turn: (by: -1 | 1) => {
+    const i = free((players.indexOf(player) + by + players.length) % players.length, by);
+    if (i < 0 || !calling) return;
+    wear(i);
+    plates[calling].show({ step: 'pick', name: player.character.name, go: 'Ask for them' });
+  },
   confirm: () => {
-    if (mode === 'solo') stepInside();
-    else if (mode === 'host') {
-      armVoice();
-      showMenu({ step: 'busy', text: 'Opening the room' });
-      session.host(players.indexOf(player)).then(
-        (code) => { hud.setOnline(true); netLine(); showMenu({ step: 'invite', code, link: inviteLink(code) }); },
-        () => { doorMenu.say('Could not open the room. Check the connection and try again.'); showPick(); },
-      );
-    } else {
-      // The pointer is taken now, while this is still a click; the door opens when the host answers.
-      input.lock();
-      armVoice();
-      showMenu({ step: 'busy', text: 'Knocking' });
-      session.pick(players.indexOf(player));
-    }
+    if (!calling) return;
+    plates[calling].show({ step: 'busy', text: `Asking for the ${player.character.name}` });
+    session.pick(players.indexOf(player));
   },
   copyLink,
-  enter: stepInside,
   giveHost: (i: number) => session.giveHost(i),
   leave: () => {
     // Out of the room and back to the street. In a shared room the others stay, and see you go;
     // if this was the host, the next guest in line takes the room over once you are out.
+    stopUsing();
     cancelDressing();
     stopTuning();
     if (share.active) share.stop();
@@ -580,7 +669,11 @@ Object.assign(menuActions, {
     state.go('title');
     leaveHouse();
   },
-  back: () => { if (session.online) session.close(); hud.setOnline(false); hud.setHost(false, false); hud.setRoom(null); taken.clear(); attend(); doorMenu.say(''); home(); },
+  back: () => {
+    // Stepping away from a call that has not got through yet hangs it up.
+    if (calling && calling === using && session.me < 0) { session.close(); calling = null; }
+    stopUsing();
+  },
 } satisfies MenuActions);
 const hud = new Hud(document.body, input.bindings, menuActions, (volume, muted) => {
   settings.volume = volume; settings.muted = muted;
@@ -627,28 +720,49 @@ const taken = new Set<number>();
 const below = new Set<Player>();
 const session = new Session(players.length, {
   door: (now, refused) => {
+    // The room answered: ask for the guest you are wearing, or, if someone there plays them, choose another.
     taken.clear();
     for (const i of now) taken.add(i);
     attend();
-    if (taken.has(players.indexOf(player))) choose(free(players.indexOf(player), 1));
-    if (refused) input.unlock();
-    doorMenu.say(refused ? 'Someone just took that guest. Choose another.' : '');
-    showPick();
+    const where = plates[calling ?? 'phone'], mine = players.indexOf(player);
+    if (!refused && !taken.has(mine)) {
+      where.show({ step: 'busy', text: `Asking for the ${player.character.name}` });
+      session.pick(mine);
+      return;
+    }
+    const other = free(mine, 1);
+    if (other < 0) { where.say('That room is full'); session.close(); return; }
+    const was = player.character.name;
+    wear(other);
+    where.say(refused ? 'Someone just took that guest. Choose another.' : `Someone there is the ${was}. Choose another guest.`);
+    where.show({ step: 'pick', name: player.character.name, go: 'Ask for them' });
   },
   assigned: (i) => {
-    if (players[i] !== player) choose(i);
+    if (players[i] !== player) wear(i);
     player.remote = null;
     hud.setOnline(true);
-    doorMenu.say('');
-    enterHouse();
+    // Through on the telephone or from the board: you are in the room, and they see you once you go up.
+    if (calling) {
+      plates[calling].say('');
+      plates[calling].show(RESTING[calling]);
+      calling = null;
+      stopUsing();
+      hud.say(`You are in room ${session.code}. Go upstairs to join them.`);
+    }
   },
   closed: (reason) => {
+    keepListed();
     taken.clear();
     attend();
     if (!share.own && share.active) share.stop();
     hud.setOnline(false);
-    if (state.current === 'title' && walk?.way !== 'out') { cancelWalk(); input.unlock(); doorMenu.say(reason); home(); }
-    else if (state.current !== 'title') hud.say(reason, true);
+    if (calling) {
+      const was = calling;
+      calling = null;
+      plates[was].say(reason);
+      plates[was].show(using === was ? propStep(was) : RESTING[was]);
+    } else if (state.current !== 'title') hud.say(reason, true);
+    if (using === 'book') plates.book.show(propStep('book'));
     hud.setHost(false, false);
     voice.detachAll();
     listPeople();
@@ -679,8 +793,8 @@ const session = new Session(players.length, {
   voice: (i, stream) => { if (stream) voice.attach(i, stream, voiceOf(i)); else voice.detach(i); },
   chat: (by, text) => chat.add(players[by]?.character.name ?? 'Guest', text),
   unshare: () => { if (share.own) share.stop(); hud.say('The host ended your screen share'); },
-  // A new host carries on with the show as this browser last saw it.
-  changed: () => { netLine(); listPeople(); session.setShow(showOn); },
+  // A new host carries on with the show as this browser last saw it, and keeps the room on the board.
+  changed: () => { netLine(); listPeople(); session.setShow(showOn); keepListed(); },
   state: (s) => {
     const p = players[s.i];
     if (!p || p === player) return;
@@ -776,18 +890,20 @@ input.enabled = false;
 canvas.addEventListener('click', () => {
   // Some browsers only answer the keyboard-layout question once the page has been clicked.
   if (!layoutKnown && settings.layout === 'auto') void detectLayout().then((l) => { if (l && !layoutKnown) useLayout(l); });
-  // On the street the door's plates take the clicks.
-  if (state.current === 'paused') { state.go('room'); input.lock(); }
-  else if (state.current === 'room' && !input.locked) input.lock();
+  // On the street a click opens the door; at a prop in the hall, clicks are for its plates.
+  if (state.current === 'title') stepInside();
+  else if (state.current === 'paused') { state.go('room'); input.lock(); }
+  else if (state.current === 'room' && !input.locked && !using) input.lock();
   share.resume();
   voice.resume();
 });
 document.addEventListener('pointerlockchange', () => {
-  if (!input.locked && state.current === 'room') { cancelDressing(); stopTuning(); state.go('paused'); }
+  // Letting the mouse go to use a prop is not a pause.
+  if (!input.locked && state.current === 'room' && !using) { cancelDressing(); stopTuning(); state.go('paused'); }
 });
 input.onAction((action) => {
-  // Typing a room code on the door: letters are letters.
-  if (doorMenu.typing) return;
+  // At a prop its plates take the keys, Escape included.
+  if (using) return;
   if (action === 'fullscreen') { void toggleFullscreen(); return; }
   if (action === 'pause') {
     cancelDressing();
@@ -812,8 +928,9 @@ input.onAction((action) => {
   }
   if (action === 'interact') {
     if (leanIn) return;
-    const stairs = atStairs();
-    if (atMirror()) startDressing();
+    const stairs = atStairs(), prop = atProp();
+    if (prop) startUsing(prop);
+    else if (atMirror()) startDressing();
     else if (stairs) climb(stairs);
     else if (atTv()) startTuning();
     else player.interact();
@@ -833,7 +950,11 @@ input.onAction((action) => {
   else if (action === 'music') { settings.music = !settings.music; saveSettings(settings); }
   else if (action === 'view') leanIn = !leanIn;
 });
-addEventListener('keydown', (e) => { if (e.code === 'F3') { readout = !readout; e.preventDefault(); } });
+addEventListener('keydown', (e) => {
+  if (e.code === 'F3') { readout = !readout; e.preventDefault(); }
+  // On the street the walking keys are off; the door opens to E, Enter or Space.
+  else if (state.current === 'title' && (e.code === 'Enter' || e.code === 'Space' || input.bindings.actionFor(e.code) === 'interact')) { stepInside(); e.preventDefault(); }
+});
 
 const leanFromQ = new Quaternion(), leanToQ = new Quaternion();
 const focus = new Vector3();
@@ -856,7 +977,6 @@ const frame = (dt: number, time: number): void => {
   showLevel = lerp(showLevel, showOn ? 1 : 0, damp(2.2, dt));
   const house = 1 - showLevel * 0.985;
   const street = state.current === 'title';
-  doorMenu.active = street && !walk;
   // The door opens for you walking through; nobody else uses it, since each guest's hall is their own.
   if (!walk) doorWanted = false;
   // And it never shuts on the camera: it waits, open, until the camera is out of the leaf's way.
@@ -892,7 +1012,7 @@ const frame = (dt: number, time: number): void => {
     streetCamera(dt, time);
     // Your guest waits on the step beside the door, turned to you; nobody else is out here.
     const p = player.character;
-    p.group.visible = porchGuest;
+    p.group.visible = true;
     p.place(PORCH.x, PORCH.z, Math.atan2(camera.position.x - PORCH.x, camera.position.z - PORCH.z));
     player.x = PORCH.x; player.z = PORCH.z;
     p.update(dt, idleMotion);
@@ -900,8 +1020,8 @@ const frame = (dt: number, time: number): void => {
   } else if (state.current !== 'paused') {
     // Watching the film: the mouse and the walk keys do nothing until the view is left.
     const look = input.consumeLook();
-    player.still = leanIn || dressing !== null || tuning;
-    if (!leanIn) view.look(look.dx, look.dy, look.wheel);
+    player.still = leanIn || dressing !== null || tuning || using !== null;
+    if (!leanIn && !using) view.look(look.dx, look.dy, look.wheel);
     // First steps are learnt by doing them: once the player has walked and looked about, the hints go for good.
     if (!settings.taught) {
       learnt.look += Math.abs(look.dx) + Math.abs(look.dy);
@@ -933,7 +1053,16 @@ const frame = (dt: number, time: number): void => {
       camera.quaternion.slerpQuaternions(leanFromQ, leanToQ, lean);
     }
   }
-  doorMenu.update(dt, time);
+  for (const name of Object.keys(plates) as PropName[]) plates[name].update(dt, time);
+  // At a prop, the camera comes round from behind the guest to face it square on.
+  usingView = lerp(usingView, using ? 1 : 0, damp(4, dt));
+  if (usingView > 0.002 && !walk && !street) {
+    const k = ease(usingView);
+    fromPos.copy(camera.position); fromQ.copy(camera.quaternion);
+    camera.position.copy(propShot.from); camera.lookAt(propShot.at); toQ.copy(camera.quaternion);
+    camera.position.lerpVectors(fromPos, propShot.from, k);
+    camera.quaternion.slerpQuaternions(fromQ, toQ, k);
+  }
 
   // Watching: once the camera has arrived, nothing but the picture is drawn. No guests, no frame, no room.
   const bare = lean > 0.93 && showLevel > 0.5 && !street;
@@ -957,13 +1086,15 @@ const frame = (dt: number, time: number): void => {
     camera.lookAt(...testCamera.at);
   }
 
-  const idle = state.current === 'room' && !leanIn && !dressing && !tuning;
+  const idle = state.current === 'room' && !leanIn && !dressing && !tuning && !using;
   const seat = idle ? player.seatInReach() : null;
   hud.setSeated(player.seat !== null);
   hud.setShow(showOn, share.own && share.active);
   hud.setWatching(lean > 0.5);
-  const stairsHere = idle ? atStairs() : null;
-  if (idle && atMirror()) hud.setPrompt('Change guest', seatAt.set(MIRROR.x + 0.15, 1.25, MIRROR.z), camera);
+  const stairsHere = idle ? atStairs() : null, propHere = idle ? atProp() : null;
+  if (street && !walk && step === frame) hud.setPrompt('Step inside', seatAt.set(0.33, 1.05, FRONT + 0.05), camera);
+  else if (propHere) hud.setPrompt(PROP_PROMPTS[propHere], hall.faces[propHere].getWorldPosition(seatAt), camera);
+  else if (idle && atMirror()) hud.setPrompt('Change guest', seatAt.set(MIRROR.x + 0.15, 1.25, MIRROR.z), camera);
   else if (stairsHere === 'up') hud.setPrompt('Go upstairs', seatAt.set(STAIRS.foot.x, 0.9, STAIRS.first.z0 + 0.3), camera);
   else if (stairsHere === 'down') hud.setPrompt('Go downstairs', seatAt.set(STAIRS.second.x1 + 0.2, UP + 0.5, 3.5), camera);
   else if (idle && atTv()) hud.setPrompt('Change channel', seatAt.set(tvAt.x + Math.cos(tvAt.yaw) * 0.4 + Math.sin(tvAt.yaw) * 0.25, UP + 0.8, tvAt.z - Math.sin(tvAt.yaw) * 0.4 + Math.cos(tvAt.yaw) * 0.25), camera);
@@ -1041,7 +1172,6 @@ step = (dt, time) => {
   warmLights();
   loaded.lastShaders = Math.round(performance.now() - t0);
   progress(1, 'Doors open');
-  home();
   let steady = 0, waited = 0;
   step = (dt, time) => {
     frame(dt, time);
@@ -1068,9 +1198,11 @@ Object.assign(window, {
   game: {
     loaded, state, players, get player() { return player; }, view, camera, renderer, room, guest, engine, settings, get post() { return post; }, scene,
     setLayout: (l: Layout) => { settings.layout = l; saveSettings(settings); useLayout(l); },
-    setShow: (on: boolean) => (showOn = on), share, screen, session, hud, tube, doorMenu, door, outside, lights,
+    setShow: (on: boolean) => (showOn = on), share, screen, session, hud, tube, plates, door, outside, lights, hall,
+    get using() { return using; },
+    use: (name: PropName) => startUsing(name),
     setLean: (on: boolean) => (leanIn = on),
-    enter: () => { menuActions.solo(); stepInside(); },
+    enter: () => stepInside(),
     get walk() { return walk; },
     get level() { return level === hallLevel ? 'hall' : level === roomLevel ? 'cinema' : 'stairs'; },
     /** Climbs from wherever the player stands: test handle for the stairs. */

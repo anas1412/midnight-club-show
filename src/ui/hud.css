@@ -45,7 +45,7 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 
 .prompt { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: .55em; font-size: clamp(14px, 1.3vw, 20px); opacity: 0; transition: opacity .18s; filter: drop-shadow(0 2px 8px #000); }
 .prompt.on { opacity: 1; }
-.hud:not([data-state='room']) .prompt { opacity: 0; }
+.hud[data-state='paused'] .prompt { opacity: 0; }
 .prompt-text { letter-spacing: .14em; text-transform: uppercase; font-weight: 700; text-shadow: 0 0 10px #000; }
 .prompt .key { animation: nudge 1.4s ease-in-out infinite; }
 @keyframes nudge { 50% { transform: translateY(-.14em); } }

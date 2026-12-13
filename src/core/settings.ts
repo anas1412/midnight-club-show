@@ -16,12 +16,14 @@ export interface Settings {
   stepped: boolean;
   /** The player has walked and looked around before, so the first-steps hints stay away. */
   taught: boolean;
+  /** The guest last chosen at the mirror, by name: who waits at the door next time. */
+  guest: string;
 }
 
 const KEY = 'midnight-movie-club.settings.v1';
 /** Where settings were kept before the game was renamed; read once, so nobody loses theirs. */
 const OLD_KEY = 'midnight-club-show.settings.v1';
-const DEFAULTS: Settings = { quality: 'medium', layout: 'auto', music: true, volume: 0.7, muted: false, voices: {}, stepped: false, taught: false };
+const DEFAULTS: Settings = { quality: 'medium', layout: 'auto', music: true, volume: 0.7, muted: false, voices: {}, stepped: false, taught: false, guest: '' };
 
 export function loadSettings(): Settings {
   try {
