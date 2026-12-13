@@ -312,9 +312,9 @@ player.takeControl();
 const guest = player.character;
 // Each of the hall's props has its brass plates; only the one the player is at takes clicks and keys.
 const plates: Record<PropName, Plates> = {
-  book: new Plates(hall.faces.book, camera, canvas, input.bindings, menuActions),
-  phone: new Plates(hall.faces.phone, camera, canvas, input.bindings, menuActions),
-  board: new Plates(hall.faces.board, camera, canvas, input.bindings, menuActions),
+  book: new Plates(hall.faces.book, 'book', camera, canvas, input.bindings, menuActions),
+  phone: new Plates(hall.faces.phone, 'card', camera, canvas, input.bindings, menuActions),
+  board: new Plates(hall.faces.board, 'board', camera, canvas, input.bindings, menuActions),
 };
 const RESTING: Record<PropName, MenuStep> = {
   book: { step: 'rest', title: 'Guest book', hint: 'Sign it to open a room' },
@@ -600,6 +600,7 @@ const startUsing = (name: PropName): void => {
   player.still = true;
   const p = plates[name];
   p.active = true;
+  hud.setUsing(true);
   p.say('');
   p.show(propStep(name));
   if (name === 'board') void refreshRooms();
@@ -619,6 +620,7 @@ const stopUsing = (): void => {
   p.say('');
   if (calling !== using) p.show(RESTING[using]);
   using = null;
+  hud.setUsing(false);
   player.still = false;
   canvas.style.cursor = '';
   input.lock();
@@ -630,9 +632,10 @@ const tell = (text: string): void => { if (using) plates[using].say(text); else 
 let listings: Listing[] = [];
 const refreshRooms = async (): Promise<void> => {
   listings = await listRooms();
-  if (using === 'board') plates.board.show(propStep('board'));
+  // Redrawn only while it shows the list: during a call from the board, the call's own steps are on it.
+  if (using === 'board' && calling !== 'board') plates.board.show(propStep('board'));
 };
-setInterval(() => { if (using === 'board') void refreshRooms(); }, 15000);
+setInterval(() => { if (using === 'board' && calling !== 'board') void refreshRooms(); }, 15000);
 // A room open to all stays up on the board while this browser hosts it, and comes down when it closes.
 let onBoard = '';
 const keepListed = (): void => {

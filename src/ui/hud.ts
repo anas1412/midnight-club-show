@@ -253,6 +253,11 @@ export class Hud {
   }
 
   /** Shows the mirror's choice of guest, or hides it with `null`. */
+  /** While a prop in the hall is in use, the walking and looking hints get out of the way. */
+  setUsing(on: boolean): void {
+    this.root.classList.toggle('using', on);
+  }
+
   setDressing(name: string | null, note = ''): void {
     this.setChooser(name === null ? null : { label: 'At the mirror', name, note, confirm: 'Wear', leave: 'Step away' });
   }
