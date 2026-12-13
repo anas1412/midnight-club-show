@@ -24,6 +24,8 @@ export interface Motion {
   gazePitch: number;
   /** 0..1, how much the character is speaking. */
   talking: number;
+  /** How much the ground behind rises, in radians: the tail is lifted by as much, to stay off the steps. */
+  tailLift?: number;
 }
 
 const e = new Euler(), q1 = new Quaternion(), q2 = new Quaternion(), qHips = new Quaternion();
@@ -134,7 +136,7 @@ export class Animator {
     for (let i = 0; i < spec.tailBones; i++) {
       const wave = (0.06 + walk * 0.07) * Math.sin(this.sway - i * 0.75) * (1 - sit * 0.6);
       const curl = sit * m.tailCurl * (i === 0 ? 1.2 : 0.32);
-      rot(i === 0 ? sit * (spec.tailSeat ?? -0.1) : 0, wave + lag * 0.6 + curl, 0, q2);
+      rot(i === 0 ? sit * (spec.tailSeat ?? -0.1) + (m.tailLift ?? 0) : 0, wave + lag * 0.6 + curl, 0, q2);
       rig.bone(`tail${i}`).quaternion.copy(q2);
     }
 

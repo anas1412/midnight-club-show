@@ -9,8 +9,6 @@ export interface MenuActions {
   /** The guest is chosen: ask the room for them. */
   confirm(): void;
   copyLink(): void;
-  /** Leave the prop and climb the stairs to the cinema, where the room is. */
-  upstairs(): void;
   /** Step away from the prop, calling off whatever was under way there. */
   back(): void;
   /** Walk out of the house, back to the street. */

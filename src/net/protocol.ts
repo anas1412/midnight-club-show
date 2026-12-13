@@ -8,15 +8,15 @@ export interface GuestState {
   speed: number;
   /** Where the head is turned. */
   gy: number; gp: number;
-  /** The floor: 1 upstairs in the cinema, 0 down in the hall, where the others do not see the guest. */
-  f: 0 | 1;
+  /** How high the guest's feet stand: 0 in the hall, the cinema's floor upstairs, in between on the stairs. */
+  y: number;
 }
 
 /**
  * Goes up whenever the messages change. A host and a guest on different numbers cannot
  * understand each other, which happens when one of them has an older copy of the page open.
  */
-export const PROTOCOL = 11;
+export const PROTOCOL = 12;
 
 export type Message =
   /** Host to someone at the door: which guests are already taken. Sent again if their pick was just taken. */
@@ -75,7 +75,7 @@ export function isMessage(v: unknown): v is Message {
     case 'state': {
       const s = m.s as Record<string, unknown> | null;
       return typeof s === 'object' && s !== null && index(s.i) && s.i >= 0 && index(s.seat)
-        && num(s.x) && num(s.z) && num(s.yaw) && num(s.speed) && num(s.gy) && num(s.gp) && (s.f === 0 || s.f === 1)
+        && num(s.x) && num(s.z) && num(s.yaw) && num(s.speed) && num(s.gy) && num(s.gp) && num(s.y) && s.y >= -1 && s.y <= 10
         && Math.abs(s.x) < 100 && Math.abs(s.z) < 100;
     }
     default: return false;

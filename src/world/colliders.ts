@@ -40,11 +40,14 @@ export function pushApart(p: { x: number; z: number }, r: number, others: readon
   }
 }
 
-/** Moves a circle of radius `r` out of every box and back inside the room. */
+/** How far the panelling, dado rail and skirting stand out from a wall's face: walkers keep clear of them. */
+export const PANELLING = 0.06;
+
+/** Moves a circle of radius `r` out of every box and back inside the room, clear of the panelling. */
 export function pushOut(p: { x: number; z: number }, r: number, boxes: readonly Box[], bounds: Bounds): void {
-  const cx = bounds.x ?? 0, cz = bounds.z ?? 0;
-  p.x = Math.max(cx - bounds.halfWidth + r, Math.min(cx + bounds.halfWidth - r, p.x));
-  p.z = Math.max(cz - bounds.halfDepth + r, Math.min(cz + bounds.halfDepth - r, p.z));
+  const cx = bounds.x ?? 0, cz = bounds.z ?? 0, w = r + PANELLING;
+  p.x = Math.max(cx - bounds.halfWidth + w, Math.min(cx + bounds.halfWidth - w, p.x));
+  p.z = Math.max(cz - bounds.halfDepth + w, Math.min(cz + bounds.halfDepth - w, p.z));
   for (const b of boxes) {
     if (p.x <= b.minX - r || p.x >= b.maxX + r || p.z <= b.minZ - r || p.z >= b.maxZ + r) continue;
     const left = p.x - (b.minX - r), right = b.maxX + r - p.x;

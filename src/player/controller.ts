@@ -8,9 +8,17 @@ import type { FollowCamera } from './camera';
 import { nearestFreeSeat, standPoint, type Seat } from './seats';
 
 const WALK = 1.15, RUN = 2.1;
+/** How thick a tail's end or a snout is, as far as walls and furniture are concerned. */
+const TIP = 0.06;
 
 /** One floor of the house as a walker knows it. */
-export interface Level { boxes: readonly Box[]; bounds: Bounds; seats: Seat[] }
+export interface Level {
+  boxes: readonly Box[]; bounds: Bounds; seats: Seat[];
+  /** How high the ground stands at a spot, where it is not one flat floor: on the stairs. */
+  height?: (x: number, z: number) => number;
+  /** What the camera keeps inside and out of, where that is not what the walker does. */
+  view?: { boxes: readonly Box[]; bounds: Bounds };
+}
 const eye = new Vector3();
 const REST = { x: 0, z: 0 };
 
@@ -27,7 +35,7 @@ export class Player {
   /** Everyone else in the room. */
   others: Player[] = [];
   /** Set while someone in another browser plays this guest: where they last said they were. */
-  remote: { x: number; z: number; yaw: number; speed: number; gazeYaw: number; gazePitch: number } | null = null;
+  remote: { x: number; z: number; yaw: number; speed: number; gazeYaw: number; gazePitch: number; y: number } | null = null;
   /** How loudly this guest is speaking, 0..1. */
   talking = 0;
   /** Set while the player is watching the film full-window: the guest stays exactly where they are. */
@@ -75,8 +83,18 @@ export class Player {
   /** Moves the guest to another floor: its walls, furniture and seats, and its height. */
   setLevel(level: Level): void {
     this.boxes = level.boxes; this.bounds = level.bounds; this.seats = level.seats;
-    this.floor = level.bounds.floor ?? 0;
+    this.height = level.height ?? null;
+    this.floor = this.height ? this.height(this.x, this.z) : level.bounds.floor ?? 0;
   }
+  private height: ((x: number, z: number) => number) | null = null;
+  /**
+   * Called with each step the player's guest is about to take, before walls and furniture have
+   * their say: where a step crosses onto the stairs or off them, the floor underfoot changes here.
+   */
+  crossing: ((from: { x: number; z: number }, to: { x: number; z: number }) => void) | null = null;
+  /** How far to lift the tail over the ground behind, standing here: the house knows where its stairs are. */
+  tailOver: ((x: number, z: number, yaw: number, floor: number) => number) | null = null;
+  private tailLift = 0;
 
   /** Hands the keyboard and camera to this guest. */
   takeControl(): void {
@@ -131,6 +149,9 @@ export class Player {
     if (!this.present) return;
     const before = this.yaw;
     const far = this.remote;
+    // Played elsewhere: at the height the other browser gives, stepping with them up the stairs
+    // and straight there when they appear on another floor.
+    if (far) this.floor = Math.abs(far.y - this.floor) > 1 ? far.y : lerp(this.floor, far.y, damp(12, dt));
     if (far && !this.seat) {
       // Glide to where the other browser last put them.
       const k = damp(12, dt);
@@ -162,8 +183,22 @@ export class Player {
         const p = { x: this.x + wx * this.speed * dt, z: this.z + wz * this.speed * dt };
         const r = this.character.radius;
         // Other guests on their feet are solid too; furniture has the last word.
-        pushApart(p, r, this.others.filter((o) => o.present && !o.seat).map((o) => ({ x: o.x, z: o.z, r: o.character.radius })));
+        pushApart(p, r, this.others.filter((o) => o.present && !o.seat && Math.abs(o.floor - this.floor) < 1).map((o) => ({ x: o.x, z: o.z, r: o.character.radius })));
+        this.crossing?.({ x: this.x, z: this.z }, p);
         pushOut(p, r, this.boxes, this.bounds);
+        // What sticks out past the body is solid too, a tail behind and a snout or beak in front:
+        // wherever its middle or end would go into a wall or furniture, the whole guest is moved
+        // off by as much, then the body is put clear again.
+        const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+        const reaches = [-this.character.tailReach, this.character.noseReach].filter((d) => Math.abs(d) > r + TIP);
+        if (reaches.length) for (let pass = 0; pass < 2; pass++) {
+          for (const d of reaches) for (const f of [0.6, 1]) {
+            const at = d * f - Math.sign(d) * TIP, t = { x: p.x + fx * at, z: p.z + fz * at }, tx = t.x, tz = t.z;
+            pushOut(t, TIP, this.boxes, this.bounds);
+            p.x += t.x - tx; p.z += t.z - tz;
+          }
+          pushOut(p, r, this.boxes, this.bounds);
+        }
         // Speed is what was actually covered, so walking into a wall does not moonwalk.
         const moved = Math.hypot(p.x - this.x, p.z - this.z) / Math.max(dt, 1e-4);
         this.speed = Math.min(this.speed, moved + 0.15);
@@ -176,6 +211,10 @@ export class Player {
     m.turn = clamp(angleDelta(before, this.yaw) / Math.max(dt, 1e-4), -6, 6);
     m.seated = this.seat !== null;
     m.talking = this.talking;
+    // The tail stays off the steps: lifted by the rise of the ground under it, behind the guest.
+    const lift = this.tailOver && !this.seat ? this.tailOver(this.x, this.z, this.yaw, this.floor) : 0;
+    this.tailLift = lerp(this.tailLift, lift, damp(10, dt));
+    m.tailLift = this.tailLift;
     if (this.seat) { m.seatHeight = this.seat.y; m.tailCurl = this.seat.tail; m.seatWidth = this.seat.width; }
     if (far) {
       m.gazeYaw = far.gazeYaw;
@@ -193,6 +232,7 @@ export class Player {
       m.gazeYaw = angleDelta(this.yaw, Math.atan2(dx, dz));
       m.gazePitch = 0;
     }
+    if (this.height && !far) this.floor = this.height(this.x, this.z);
     this.character.place(this.x, this.z, this.yaw, this.floor);
     this.character.update(dt, m);
     if (!this.active) { this.character.group.visible = true; return; }

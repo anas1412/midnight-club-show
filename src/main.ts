@@ -32,6 +32,7 @@ import type { MenuActions, MenuStep } from './ui/menu';
 import type { PropName } from './world/hall';
 import './ui/hud.css';
 import { buildExterior, STREET } from './world/exterior';
+import { boxAt, PANELLING } from './world/colliders';
 import { buildHall, HALL_BOUNDS, PROPS } from './world/hall';
 import { DOOR, HALL, LAYOUT, MIRROR, PORCH, STAIR_PATH, STAIRS, UP } from './world/layout';
 import { houseLights } from './world/lights';
@@ -94,7 +95,7 @@ let post = new Post(renderer, scene, camera, quality, gpu);
 
 // What the hall's props and the pause screen do; filled in once the house is ready.
 const menuActions: MenuActions = {
-  host: () => {}, upstairs: () => {}, join: () => {}, turn: () => {}, confirm: () => {}, copyLink: () => {}, back: () => {}, leave: () => {}, giveHost: () => {},
+  host: () => {}, join: () => {}, turn: () => {}, confirm: () => {}, copyLink: () => {}, back: () => {}, leave: () => {}, giveHost: () => {},
 };
 
 // The resolution only changes with the window: resizing rebuilds every render buffer, and doing it during play shows as a stutter.
@@ -281,12 +282,68 @@ progress(0.38, 'Waiting for the guests');
 /** The two floors: the hall, and the cinema over it. */
 const hallLevel: Level = { boxes: hall.boxes, bounds: HALL_BOUNDS, seats: [] };
 const roomLevel: Level = { boxes: room.boxes, bounds: ROOM, seats: room.seats };
-/** On the stairs the camera has the whole height of the stairwell to move in, from the hall's floor to the cinema's ceiling. */
-const stairsLevel: Level = { boxes: [], bounds: { ...HALL_BOUNDS, height: UP + ROOM.height }, seats: [] };
+/**
+ * The stairs, walked like a floor of their own: the first flight up along the right wall, the
+ * landing, and the second flight back to the cinema, each step's height underfoot. Past the bottom
+ * step is the hall and past the top one the cinema: a little of each is kept, to step off onto.
+ */
+const { first: FLIGHT1, second: FLIGHT2 } = STAIRS;
+const stairHeight = (x: number, z: number): number => {
+  if (x >= FLIGHT1.x0) return z < FLIGHT1.z1 ? (UP / 2) * clamp((z - FLIGHT1.z0) / (FLIGHT1.z1 - FLIGHT1.z0), 0, 1) : UP / 2;
+  return UP / 2 + (UP / 2) * clamp((FLIGHT2.x0 - x) / (FLIGHT2.x0 - FLIGHT2.x1), 0, 1);
+};
+const STAIR_AREA = { x0: -0.2, x1: HALL.x1, z0: -1, z1: HALL.z1 };
+/**
+ * The ground anywhere, for someone on `floor`: the steps on the stairs and just past either end
+ * of them, where the hall's floor is below the bottom step and the cinema's past the top one;
+ * elsewhere, the floor they are on.
+ */
+const groundAt = (x: number, z: number, floor: number): number => {
+  const flight = x >= FLIGHT1.x0 && x <= FLIGHT1.x1 && z >= STAIR_AREA.z0 && z <= FLIGHT2.z1;
+  const top = z >= FLIGHT2.z0 && z <= FLIGHT2.z1 && x >= STAIR_AREA.x0 && x <= FLIGHT1.x0;
+  return flight || top ? stairHeight(x, z) : floor;
+};
+/** How far to lift a tail of this reach, held at this yaw, over the ground behind it. */
+const tailLiftAt = (x: number, z: number, yaw: number, floor: number, reach: number): number => {
+  let lift = 0;
+  for (const f of [0.35, 0.65, 0.95]) {
+    const d = reach * f, rise = groundAt(x - Math.sin(yaw) * d, z - Math.cos(yaw) * d, floor) - floor;
+    if (rise > 0.02) lift = Math.max(lift, Math.atan2(rise + 0.1, d));
+  }
+  return Math.min(1.2, lift);
+};
+const stairsLevel: Level = {
+  // Inside the turn of the stairs, beside the first flight and under the second, is not stairs;
+  // the banister along that side stands a little in from its edge.
+  boxes: [boxAt((STAIR_AREA.x0 + FLIGHT1.x0 + PANELLING) / 2, (STAIR_AREA.z0 + FLIGHT2.z0 + PANELLING) / 2, FLIGHT1.x0 + PANELLING - STAIR_AREA.x0, FLIGHT2.z0 + PANELLING - STAIR_AREA.z0, UP + ROOM.height)],
+  bounds: { x: (STAIR_AREA.x0 + STAIR_AREA.x1) / 2, halfWidth: (STAIR_AREA.x1 - STAIR_AREA.x0) / 2, z: (STAIR_AREA.z0 + STAIR_AREA.z1) / 2, halfDepth: (STAIR_AREA.z1 - STAIR_AREA.z0) / 2, height: UP + ROOM.height },
+  seats: [],
+  height: stairHeight,
+  // The camera has the whole stairwell to move in, from the hall's floor to the cinema's ceiling.
+  view: { boxes: [], bounds: { ...HALL_BOUNDS, height: UP + ROOM.height } },
+};
 const view = new FollowCamera(camera, hall.boxes, HALL_BOUNDS);
 /** The floor the player is on. Everyone else is upstairs, or not seen. */
 let level = hallLevel;
-const goLevel = (to: Level): void => { level = to; player.setLevel(to); view.setLevel(to.boxes, to.bounds); };
+const goLevel = (to: Level): void => { level = to; player.setLevel(to); view.setLevel(to.view?.boxes ?? to.boxes, to.view?.bounds ?? to.bounds); };
+/**
+ * Onto the stairs from the hall at the bottom step, or from the cinema at the top one, and off them
+ * again. Stepping back off takes a little more than stepping on, so the floor never flickers
+ * between the two at the edge.
+ */
+const crossStairs = (from: { x: number; z: number }, to: { x: number; z: number }): void => {
+  if (walk) return;
+  // Measured from the front of the guest, a snout or beak included: that is what meets the step first.
+  const r = Math.max(player.character.radius, player.character.noseReach);
+  if (level === hallLevel) {
+    if (to.z > from.z && to.z >= FLIGHT1.z0 - r - 0.02 && to.x > FLIGHT1.x0 && to.x < FLIGHT1.x1) goLevel(stairsLevel);
+  } else if (level === roomLevel) {
+    if (to.x > from.x && to.x >= FLIGHT2.x1 - r - 0.02 && to.z > FLIGHT2.z0 && to.z < FLIGHT2.z1) goLevel(stairsLevel);
+  } else if (level === stairsLevel) {
+    if (to.z < from.z && to.z < FLIGHT1.z0 - r - 0.08) goLevel(hallLevel);
+    else if (to.x < from.x && to.x < FLIGHT2.x1 - r - 0.08) goLevel(roomLevel);
+  }
+};
 // Every guest waits outside the door until they are played; whoever comes in walks in through it.
 const OUTSIDE = { x: 0, z: FRONT + 0.6, yaw: Math.PI };
 const players: Player[] = [];
@@ -304,7 +361,11 @@ for (let i = 0; i < guestCount; i++) {
 }
 builder.close();
 mark('guests');
-for (const one of players) one.others = players.filter((p) => p !== one);
+for (const one of players) {
+  one.others = players.filter((p) => p !== one);
+  one.crossing = (from, to) => { if (one === player) crossStairs(from, to); };
+  one.tailOver = (x, z, yaw, floor) => tailLiftAt(x, z, yaw, floor, one.character.tailReach);
+}
 // The guest last chosen at the mirror waits at the door; the first time, the first guest does.
 let player = players.find((p) => p.character.name === settings.guest) ?? players[0];
 player.takeControl();
@@ -359,13 +420,6 @@ const stopDressing = (): void => {
   if (settings.guest !== player.character.name) { settings.guest = player.character.name; saveSettings(settings); }
 };
 const atMirror = (): boolean => level === hallLevel && Math.hypot(player.x - MIRROR.stand.x, player.z - MIRROR.stand.z) < MIRROR.reach;
-/** At the bottom of the stairs in the hall, or at the top in the cinema. */
-const atStairs = (): 'up' | 'down' | null => {
-  if (player.seat) return null;
-  if (level === hallLevel) return Math.hypot(player.x - STAIRS.foot.x, player.z - STAIRS.foot.z) < 0.75 ? 'up' : null;
-  const top = STAIR_PATH[STAIR_PATH.length - 1];
-  return Math.hypot(player.x - top.x, player.z - top.z) < 0.75 ? 'down' : null;
-};
 const startDressing = (): void => {
   dressing = { from: players.indexOf(player), asked: false };
   player.standAt(MIRROR.stand.x, MIRROR.stand.z, MIRROR.stand.yaw);
@@ -437,8 +491,11 @@ const enterHouse = (): void => {
 };
 /** Up the stairs from the hall, or down them from the cinema, from wherever the player stands near them. */
 const climb = (way: 'up' | 'down', then?: () => void): void => {
-  const path: Point[] = way === 'up' ? STAIR_PATH.map((p) => ({ ...p })) : STAIR_PATH.map((p) => ({ ...p })).reverse();
-  path.unshift({ x: player.x, z: player.z, y: way === 'up' ? 0 : UP });
+  let path: Point[] = way === 'up' ? STAIR_PATH.map((p) => ({ ...p })) : STAIR_PATH.map((p) => ({ ...p })).reverse();
+  // From part way up, only the steps still to go.
+  const y = level === stairsLevel ? stairHeight(player.x, player.z) : way === 'up' ? 0 : UP;
+  if (level === stairsLevel) path = path.filter((p) => (way === 'up' ? (p.y ?? 0) > y + 0.01 : (p.y ?? 0) < y - 0.01));
+  path.unshift({ x: player.x, z: player.z, y });
   goLevel(stairsLevel);
   startWalk(way, path, then);
 };
@@ -450,7 +507,7 @@ const leaveHouse = (): void => {
     const round: Point[] = from.x > STAIRS.first.x0 - 0.6 && from.z < STAIRS.first.z0 + 0.4 ? [{ x: STAIRS.first.x0 - 0.6, z: STAIRS.first.z0 - 0.3 }] : [];
     startWalk('out', [from, ...round, { x: 0, z: INNER - 0.6 }, { x: 0, z: INNER + 0.9 }, { x: PORCH.x, z: PORCH.z }]);
   };
-  if (level === roomLevel) climb('down', out);
+  if (level === roomLevel || level === stairsLevel) climb('down', out);
   else out();
 };
 /** Steps the walk on: the guest along their way, the door, and the camera with them. */
@@ -476,7 +533,9 @@ const walkOn = (dt: number): void => {
   w.yaw += angleDelta(w.yaw, facing) * damp(6, dt);
   player.x = at.x; player.z = at.z; player.yaw = w.yaw;
   player.character.place(at.x, at.z, w.yaw, at.y);
-  player.character.update(dt, { speed: w.speed, turn: 0, seated: false, seatHeight: 0, tailCurl: 1, gazeYaw: 0, gazePitch: 0, talking: voice.myLevel() });
+  // As when walking by hand, the tail is lifted over the steps behind.
+  const tailLift = tailLiftAt(at.x, at.z, w.yaw, at.y ?? 0, player.character.tailReach);
+  player.character.update(dt, { speed: w.speed, turn: 0, seated: false, seatHeight: 0, tailCurl: 1, gazeYaw: 0, gazePitch: 0, talking: voice.myLevel(), tailLift });
   player.character.group.visible = true;
   player.character.anchor(headAt);
 
@@ -627,7 +686,19 @@ const stepInside = (): void => {
   if (walk || state.current !== 'title' || step !== frame) return;
   input.lock();
   enterHouse();
-  if (validCode(roomParam)) hud.say(`You are invited to room ${roomParam}: ring it from the telephone in the hall.`);
+  // Opened from an invite link: the house rings that room straight away, once, while the guest walks in.
+  if (invitedOnce || !validCode(roomParam) || session.online) return;
+  invitedOnce = true;
+  hud.say(`Joining room ${roomParam}`);
+  menuActions.join(roomParam);
+};
+let invitedOnce = false;
+/** Why the house chose another guest for you, said once you are in. */
+let cameAs = '';
+/** How a call is going: on the prop that rang, if it is in hand; on screen if the house rang by itself. */
+const callSays = (text: string, important = false): void => {
+  if (calling && using === calling) plates[calling].say(text);
+  else if (text) hud.say(text, important);
 };
 const copyLink = (): void => {
   if (!session.code) return;
@@ -672,8 +743,6 @@ Object.assign(menuActions, {
     session.pick(players.indexOf(player));
   },
   copyLink,
-  // Straight from the prop up the stairs: the guest walks to their foot and climbs.
-  upstairs: () => { stopUsing(); climb('up'); },
   giveHost: (i: number) => session.giveHost(i),
   leave: () => {
     // Out of the room and back to the street. In a shared room the others stay, and see you go;
@@ -734,8 +803,11 @@ share.onChange = (active) => {
 
 // A room shared with other browsers. Each person plays one guest; the rest stand as they are.
 const taken = new Set<number>();
-/** Guests in the room whose players are down in their own hall, out of everyone else's sight. */
-const below = new Set<Player>();
+/**
+ * Whether another guest is seen from here. The hall is each player's own, so nobody is seen in it,
+ * and nobody is seen from it: the others are upstairs, or on the top half of the stairs.
+ */
+const seen = (other: Player): boolean => other.present && level !== hallLevel && !!other.remote && other.remote.y > UP / 2;
 const session = new Session(players.length, {
   door: (now, refused) => {
     // The room answered: ask for the guest you are wearing, or, if someone there plays them, choose another.
@@ -749,9 +821,16 @@ const session = new Session(players.length, {
       return;
     }
     const other = free(mine, 1);
-    if (other < 0) { where.say('That room is full'); session.close(); return; }
+    if (other < 0) { callSays('That room is full', true); session.close(); return; }
     const was = player.character.name;
     wear(other);
+    if (using !== calling) {
+      // Rung by the house, with no prop in hand to choose on: ask for the next free guest. The mirror changes it later.
+      cameAs = `Someone there was already the ${was}, so you came as the ${player.character.name}: the mirror in the hall changes that. `;
+      where.show({ step: 'busy', text: `Asking for the ${player.character.name}` });
+      session.pick(other);
+      return;
+    }
     where.say(refused ? 'Someone just took that guest. Choose another.' : `Someone there is the ${was}. Choose another guest.`);
     where.show({ step: 'pick', name: player.character.name, go: 'Ask for them' });
   },
@@ -766,18 +845,20 @@ const session = new Session(players.length, {
       calling = null;
       plates[was].say('');
       if (using === was) plates[was].show({ step: 'inside', code: session.code });
-      else { plates[was].show(RESTING[was]); hud.say(`You are in room ${session.code}. Go upstairs to join them.`); }
+      else { plates[was].show(RESTING[was]); hud.say(`You are in room ${session.code}. ${cameAs}The others are upstairs: take the stairs in the corner.`); }
+      cameAs = '';
     }
   },
   closed: (reason) => {
     taken.clear();
+    cameAs = '';
     attend();
     if (!share.own && share.active) share.stop();
     hud.setOnline(false);
     if (calling) {
       const was = calling;
       calling = null;
-      plates[was].say(reason);
+      if (using === was) plates[was].say(reason); else hud.say(reason, true);
       plates[was].show(using === was ? propStep(was) : RESTING[was]);
     } else if (state.current !== 'title') hud.say(reason, true);
     if (using === 'book') plates.book.show(propStep('book'));
@@ -816,9 +897,8 @@ const session = new Session(players.length, {
   state: (s) => {
     const p = players[s.i];
     if (!p || p === player) return;
-    p.remote = { x: s.x, z: s.z, yaw: s.yaw, speed: s.speed, gazeYaw: s.gy, gazePitch: s.gp };
+    p.remote = { x: s.x, z: s.z, yaw: s.yaw, speed: s.speed, gazeYaw: s.gy, gazePitch: s.gp, y: s.y };
     p.setSeat(s.seat >= 0 ? room.seats[s.seat] ?? null : null);
-    if (s.f === 0) below.add(p); else below.delete(p);
   },
   screen: (stream) => { if (stream) share.watch(stream); else if (!share.own) share.stop(); },
   note: (text) => { hud.say(text, true); netLine(); },
@@ -832,8 +912,7 @@ const netLine = (): void => {
 };
 const snapshot = (): GuestState => {
   const g = player.gaze;
-  const up = walk ? walk.y > UP / 2 : level === roomLevel;
-  return { i: players.indexOf(player), x: player.x, z: player.z, yaw: player.yaw, seat: player.seat ? room.seats.indexOf(player.seat) : -1, speed: walk ? walk.speed : player.pace, gy: g.yaw, gp: g.pitch, f: up ? 1 : 0 };
+  return { i: players.indexOf(player), x: player.x, z: player.z, yaw: player.yaw, seat: player.seat ? room.seats.indexOf(player.seat) : -1, speed: walk ? walk.speed : player.pace, gy: g.yaw, gp: g.pitch, y: walk ? walk.y : player.floor };
 };
 // A timer, not the frame loop: a browser in the background stops drawing but should still be seen.
 // Nothing is sent while a guest is only being tried on: the room still knows you as who you were.
@@ -917,7 +996,15 @@ canvas.addEventListener('click', () => {
 });
 document.addEventListener('pointerlockchange', () => {
   // Letting the mouse go to use a prop is not a pause.
-  if (!input.locked && state.current === 'room' && !using) { cancelDressing(); stopTuning(); state.go('paused'); }
+  if (input.locked || state.current !== 'room' || using) return;
+  // The browser lets the mouse go for Escape, and also when another window or screen is used. Only
+  // Escape pauses: the page still has the focus then. Away in another app, the show and the room
+  // carry on, and a click back in the game takes the mouse again. The focus moves just after the
+  // mouse is let go, so it is looked at a moment later.
+  window.setTimeout(() => {
+    if (input.locked || state.current !== 'room' || using || !document.hasFocus() || document.hidden) return;
+    cancelDressing(); stopTuning(); state.go('paused');
+  }, 120);
 });
 input.onAction((action) => {
   // At a prop its plates take the keys, Escape included.
@@ -946,10 +1033,9 @@ input.onAction((action) => {
   }
   if (action === 'interact') {
     if (leanIn) return;
-    const stairs = atStairs(), prop = atProp();
+    const prop = atProp();
     if (prop) startUsing(prop);
     else if (atMirror()) startDressing();
-    else if (stairs) climb(stairs);
     else if (atTv()) startTuning();
     else player.interact();
   }
@@ -1023,7 +1109,7 @@ const frame = (dt: number, time: number): void => {
   if (walk) {
     walkOn(dt);
     for (const other of players) if (other !== player) {
-      other.character.group.visible = other.present && !below.has(other);
+      other.character.group.visible = seen(other);
       other.update(dt, focus.set(player.x, UP + 1.4, player.z));
     }
   } else if (street) {
@@ -1055,7 +1141,7 @@ const frame = (dt: number, time: number): void => {
       const level = other.present ? voice.level(players.indexOf(other)) : 0;
       other.talking = level;
       hud.people.speaking(players.indexOf(other), level > 0.15);
-      other.character.group.visible = other.present && !below.has(other);
+      other.character.group.visible = seen(other);
       other.update(dt, focus);
     }
     // Lean in: the camera glides to a spot that frames the screen edge to edge.
@@ -1109,12 +1195,10 @@ const frame = (dt: number, time: number): void => {
   hud.setSeated(player.seat !== null);
   hud.setShow(showOn, share.own && share.active);
   hud.setWatching(lean > 0.5);
-  const stairsHere = idle ? atStairs() : null, propHere = idle ? atProp() : null;
+  const propHere = idle ? atProp() : null;
   if (street && !walk && step === frame) hud.setPrompt('Step inside', seatAt.set(0.33, 1.05, FRONT + 0.05), camera);
   else if (propHere) hud.setPrompt(PROP_PROMPTS[propHere], hall.faces[propHere].getWorldPosition(seatAt), camera);
   else if (idle && atMirror()) hud.setPrompt('Change guest', seatAt.set(MIRROR.x + 0.15, 1.25, MIRROR.z), camera);
-  else if (stairsHere === 'up') hud.setPrompt('Go upstairs', seatAt.set(STAIRS.foot.x, 0.9, STAIRS.first.z0 + 0.3), camera);
-  else if (stairsHere === 'down') hud.setPrompt('Go downstairs', seatAt.set(STAIRS.second.x1 + 0.2, UP + 0.5, 3.5), camera);
   else if (idle && atTv()) hud.setPrompt('Change channel', seatAt.set(tvAt.x + Math.cos(tvAt.yaw) * 0.4 + Math.sin(tvAt.yaw) * 0.25, UP + 0.8, tvAt.z - Math.sin(tvAt.yaw) * 0.4 + Math.cos(tvAt.yaw) * 0.25), camera);
   else if (seat) hud.setPrompt('Sit', seatAt.set(seat.x, UP + seat.y + 0.55, seat.z), camera);
   else hud.setPrompt(null, null, camera);

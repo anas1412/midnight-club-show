@@ -26,6 +26,10 @@ export class Character {
   readonly radius: number;
   /** Half the width across the shoulders and arms. */
   readonly halfWidth: number;
+  /** How far the guest reaches out behind (a tail, a coat's tails), from their middle. */
+  readonly tailReach: number;
+  /** How far the guest reaches out in front (a snout, a beak), from their middle. */
+  readonly noseReach: number;
   /** Pose 12 times a second, like stop motion, instead of every frame. */
   stepped = false;
   private animator: Animator;
@@ -45,6 +49,15 @@ export class Character {
     this.halfWidth = this.rig.rest('armL').x * 1.42;
     this.radius = Math.min(0.36, Math.max(0.2, this.halfWidth));
     built ??= buildCharacter(spec, this.rig, quality.bodyCell);
+    // What the guest is really made of, measured on the built body and clothes: they face +z, so
+    // a tail reaches toward -z and a snout or beak toward +z. Fur stands a little further out.
+    let back = 0, front = 0;
+    for (const geo of [built.skin, built.fur, ...built.garments]) {
+      const pos = geo.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) { const z = pos.getZ(i); if (z < -back) back = -z; if (z > front) front = z; }
+    }
+    this.tailReach = back + spec.furLength;
+    this.noseReach = front + spec.furLength;
     const shells = spec.furLength > 0 ? quality.furShells : 0;
     const coat = furMeshes(built.skin, built.fur, this.rig.skeleton, shells, spec.furLength, spec.scales);
     this.group.add(...coat.meshes);

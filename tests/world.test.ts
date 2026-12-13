@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { StateMachine } from '../src/core/state';
 import { nearestFreeSeat, standPoint, type Seat } from '../src/player/seats';
-import { boxAt, castArm, overlaps, pushApart, pushOut, type Bounds } from '../src/world/colliders';
+import { boxAt, castArm, PANELLING, overlaps, pushApart, pushOut, type Bounds } from '../src/world/colliders';
 import { contain } from '../src/show/share';
 import { loudnessAt, quadTransform } from '../src/show/tube';
 import { tidy } from '../src/ui/chat';
@@ -31,11 +31,11 @@ describe('room protocol', () => {
     expect(validCode('abc')).toBe(false);
   });
   it('accepts a sound message and refuses a broken one', () => {
-    const s = { i: 2, x: 1, z: -2, yaw: 0.5, seat: -1, speed: 1, gy: 0, gp: 0, f: 1 };
+    const s = { i: 2, x: 1, z: -2, yaw: 0.5, seat: -1, speed: 1, gy: 0, gp: 0, y: 3.4 };
     expect(isMessage({ t: 'state', s })).toBe(true);
     expect(isMessage({ t: 'state', s: { ...s, x: Infinity } })).toBe(false);
     expect(isMessage({ t: 'state', s: { ...s, i: -1 } })).toBe(false);
-    expect(isMessage({ t: 'state', s: { ...s, f: 2 } })).toBe(false);
+    expect(isMessage({ t: 'state', s: { ...s, y: 99 } })).toBe(false);
     expect(isMessage({ t: 'welcome', you: 1, taken: ['x'], sharing: -1, host: 0, lock: false, show: false, channel: 0, ids: [] })).toBe(false);
     expect(isMessage({ t: 'hello', taken: [0, 3] })).toBe(true);
     expect(isMessage({ t: 'pick', i: 2 })).toBe(true);
@@ -148,7 +148,8 @@ describe('colliders', () => {
   it('keeps a walker inside the room', () => {
     const p = { x: 9, z: -9 };
     pushOut(p, 0.25, [], bounds);
-    expect(p).toEqual({ x: 4.25, z: -3.75 });
+    expect(p.x).toBeCloseTo(4.5 - 0.25 - PANELLING);
+    expect(p.z).toBeCloseTo(-4 + 0.25 + PANELLING);
   });
   it('pushes a walker out of furniture by the shortest way', () => {
     const p = { x: 0.9, z: 0 };
@@ -232,7 +233,8 @@ describe('two floors', () => {
     const hall: Bounds = { halfWidth: 2, halfDepth: 1, height: 3, x: 3, z: -1 };
     const p = { x: 0, z: 0 };
     pushOut(p, 0.3, [], hall);
-    expect(p).toEqual({ x: 1.3, z: -0.3 });
+    expect(p.x).toBeCloseTo(1 + 0.3 + PANELLING);
+    expect(p.z).toBeCloseTo(-0.3 - PANELLING);
   });
   it('lets the camera arm reach to the ceiling of an upper floor, not the ground floor', () => {
     const upper: Bounds = { halfWidth: 4, halfDepth: 4, height: 3, floor: 3.4 };

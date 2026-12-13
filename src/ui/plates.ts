@@ -212,7 +212,17 @@ export class Plates {
   private pointer = new Vector2();
   private hovered: Plate | null = null;
   /** Whether the player is at this prop, and it takes clicks and keys. */
-  active = false;
+  get active(): boolean { return this.on; }
+  set active(on: boolean) {
+    if (on && !this.on) this.since = performance.now();
+    this.on = on;
+  }
+  private on = false;
+  /**
+   * When the prop was taken up. A key pressed before then is not for it: the press of E that
+   * took it up reaches it too, and would otherwise sign its first line straight away.
+   */
+  private since = 0;
 
   constructor(private face: Object3D, private style: PlateStyle, private camera: Camera, private canvas: HTMLCanvasElement, private bindings: Bindings, private act: MenuActions) {
     const aim = (e: MouseEvent): void => {
@@ -254,7 +264,7 @@ export class Plates {
   }
 
   private onKey = (e: KeyboardEvent): void => {
-    if (!this.active || e.target instanceof HTMLInputElement) return;
+    if (!this.active || e.timeStamp <= this.since || e.target instanceof HTMLInputElement) return;
     const step = this.current.step, action = this.bindings.actionFor(e.code);
     if (step === 'code') {
       if (/^Key[A-Z]$|^Digit[0-9]$|^Numpad[0-9]$/.test(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -329,10 +339,8 @@ export class Plates {
       rows.push(choose('Ring', go, 'main'), back('Hang up'));
       this.primary = go;
     } else if (next.step === 'inside') {
-      const up = (): void => this.act.upstairs();
-      rows.push(title("You're in"), { specs: [part('value', next.code, undefined, 0.5)], left: true }, info('The others are upstairs, in the cinema.'));
-      rows.push(choose('Go upstairs', up, 'main'), back(this.style === 'card' ? 'Put it down' : 'Step away'));
-      this.primary = up;
+      rows.push(title("You're in"), { specs: [part('value', next.code, undefined, 0.5)], left: true }, info('The others are upstairs in the cinema: take the stairs in the corner.'));
+      rows.push(back(this.style === 'card' ? 'Put it down' : 'Step away'));
     } else if (next.step === 'busy') {
       rows.push(title(next.text, true), back('Hang up'));
     } else if (next.step === 'pick') {
@@ -343,10 +351,9 @@ export class Plates {
       this.primary = go;
     } else {
       const go = (): void => this.act.copyLink();
-      const up = (): void => this.act.upstairs();
-      rows.push(title('Your room is open'), { specs: [part('value', next.code, undefined, 0.5)], left: true }, info('Friends ring this code from the telephone, or follow your invite link.'));
-      rows.push(choose('Go upstairs', up, 'main'), choose('Copy invite link', go), back());
-      this.primary = up;
+      rows.push(title('Your room is open'), { specs: [part('value', next.code, undefined, 0.5)], left: true }, info('Friends ring this code from the telephone, or follow your invite link. The cinema is up the stairs.'));
+      rows.push(choose('Copy invite link', go, 'main'), back());
+      this.primary = go;
     }
     // In the book, the left page holds what is read and the right page what is chosen; elsewhere all
     // of it is one column. Each column is centred across its page and up and down it.
