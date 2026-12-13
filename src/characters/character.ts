@@ -102,8 +102,9 @@ export class Character {
     this.coat.thin(thin);
   }
 
-  place(x: number, z: number, yaw: number): void {
-    this.group.position.set(x, 0, z);
+  /** Stands the guest at (x, z) on a floor `y` high, turned to `yaw`. */
+  place(x: number, z: number, yaw: number, y = 0): void {
+    this.group.position.set(x, y, z);
     this.group.rotation.y = yaw;
   }
 
@@ -121,6 +122,6 @@ export class Character {
    * breath or step of the puppet can move the camera.
    */
   anchor(out: Vector3): Vector3 {
-    return out.set(this.group.position.x, this.rig.rest('head').y + 0.17 + this.lift, this.group.position.z);
+    return out.set(this.group.position.x, this.group.position.y + this.rig.rest('head').y + 0.17 + this.lift, this.group.position.z);
   }
 }

@@ -18,6 +18,11 @@ export class FollowCamera {
 
   constructor(readonly camera: PerspectiveCamera, private boxes: readonly Box[], private bounds: Bounds) {}
 
+  /** Changes floor: the walls and furniture the arm keeps clear of. */
+  setLevel(boxes: readonly Box[], bounds: Bounds): void {
+    this.boxes = boxes; this.bounds = bounds;
+  }
+
   /** Jump straight to the next target instead of gliding there. */
   snap(): void {
     this.ready = false;

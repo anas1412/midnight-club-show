@@ -6,7 +6,12 @@ export interface Box {
   height: number;
 }
 
-export interface Bounds { halfWidth: number; halfDepth: number; height: number }
+/**
+ * The walls of one floor: a room `halfWidth` by `halfDepth` either side of its middle (`x`, `z`,
+ * the origin unless given), `height` high from its floor at `floor` (0 unless given). Boxes on a
+ * floor have their heights from that floor.
+ */
+export interface Bounds { halfWidth: number; halfDepth: number; height: number; x?: number; z?: number; floor?: number }
 
 /** A box given by centre and size, rotated by `yaw` and grown to stay axis-aligned. */
 export function boxAt(x: number, z: number, w: number, d: number, height: number, yaw = 0): Box {
@@ -37,8 +42,9 @@ export function pushApart(p: { x: number; z: number }, r: number, others: readon
 
 /** Moves a circle of radius `r` out of every box and back inside the room. */
 export function pushOut(p: { x: number; z: number }, r: number, boxes: readonly Box[], bounds: Bounds): void {
-  p.x = Math.max(-bounds.halfWidth + r, Math.min(bounds.halfWidth - r, p.x));
-  p.z = Math.max(-bounds.halfDepth + r, Math.min(bounds.halfDepth - r, p.z));
+  const cx = bounds.x ?? 0, cz = bounds.z ?? 0;
+  p.x = Math.max(cx - bounds.halfWidth + r, Math.min(cx + bounds.halfWidth - r, p.x));
+  p.z = Math.max(cz - bounds.halfDepth + r, Math.min(cz + bounds.halfDepth - r, p.z));
   for (const b of boxes) {
     if (p.x <= b.minX - r || p.x >= b.maxX + r || p.z <= b.minZ - r || p.z >= b.maxZ + r) continue;
     const left = p.x - (b.minX - r), right = b.maxX + r - p.x;
@@ -69,9 +75,10 @@ export function castArm(
     if (d > 1e-6) reach = Math.min(reach, (hi - o) / d);
     else if (d < -1e-6) reach = Math.min(reach, (lo - o) / d);
   };
-  limit(origin.x, dir.x, -bounds.halfWidth + margin, bounds.halfWidth - margin);
-  limit(origin.z, dir.z, -bounds.halfDepth + margin, bounds.halfDepth - margin);
-  limit(origin.y, dir.y, margin, bounds.height - margin);
+  const cx = bounds.x ?? 0, cz = bounds.z ?? 0, floor = bounds.floor ?? 0;
+  limit(origin.x, dir.x, cx - bounds.halfWidth + margin, cx + bounds.halfWidth - margin);
+  limit(origin.z, dir.z, cz - bounds.halfDepth + margin, cz + bounds.halfDepth - margin);
+  limit(origin.y, dir.y, floor + margin, floor + bounds.height - margin);
 
   for (const b of boxes) {
     let tMin = 0, tMax = reach, hit = true;
@@ -84,7 +91,7 @@ export function castArm(
     };
     slab(origin.x, dir.x, b.minX - margin, b.maxX + margin);
     if (hit) slab(origin.z, dir.z, b.minZ - margin, b.maxZ + margin);
-    if (hit) slab(origin.y, dir.y, -1, b.height + margin);
+    if (hit) slab(origin.y, dir.y, floor - 1, floor + b.height + margin);
     if (hit && tMin > 0) reach = Math.min(reach, tMin);
   }
   return Math.max(0, reach);

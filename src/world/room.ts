@@ -6,7 +6,8 @@ import { mergeStatic } from '../render/merge';
 import { shower } from '../render/shown';
 import type { Quality } from '../render/quality';
 import { boxAt, overlaps, type Bounds, type Box } from './colliders';
-import { DOORWAY, FIXTURES, LAYOUT, MIRROR, WALL } from './layout';
+import { FIXTURES, LAYOUT, UP, WALL, WELL } from './layout';
+import { wallPieces } from './exterior';
 import { PALETTE, type Prop } from './prop';
 import { bookshelf } from './props/bookshelf';
 import { armchair, wingback } from './props/chairs';
@@ -15,18 +16,16 @@ import { nightWindow, portrait, projector, type ProjectorProp } from './props/fi
 import { futon } from './props/futon';
 import { gramophone, type GramophoneProp } from './props/gramophone';
 import { lamp, type LampProp } from './props/lamp';
-import { pierGlass, type MirrorProp } from './props/mirror';
-import { phoneTable } from './props/phone';
 import { tv, type TvProp } from './props/tv';
 
-export const ROOM: Bounds = { halfWidth: 4.5, halfDepth: 4, height: 3.1 };
+/** The cinema, upstairs. */
+export const ROOM: Bounds = { halfWidth: 4.5, halfDepth: 4, height: 3.1, floor: UP };
 
 export interface Room {
   group: Group;
   boxes: Box[];
   seats: Seat[];
   lamps: LampProp[];
-  mirror: MirrorProp;
   gramophone: GramophoneProp;
   tv: TvProp;
   projector: ProjectorProp;
@@ -49,9 +48,9 @@ function spans(length: number, gap: [number, number] | null): [number, number][]
  * the wall stops round a doorway: the wallpaper is cut into pieces round it, and the
  * panelling, skirting and chair rail stop either side.
  */
-function wall(mats: Materials, length: number, opening?: Opening): Group {
+export function wall(mats: Materials, length: number, opening?: Opening, H = ROOM.height): Group {
   const g = new Group();
-  const H = ROOM.height, dark = mats.wood(PALETTE.walnut), trim = mats.wood(PALETTE.mahogany);
+  const dark = mats.wood(PALETTE.walnut), trim = mats.wood(PALETTE.mahogany);
   const gap: [number, number] | null = opening ? [opening.x - opening.w / 2, opening.x + opening.w / 2] : null;
   // The plaster: whole, or the pieces either side of the doorway and the one over it. Each piece keeps the
   // texture coordinates it had as part of the whole wall, so the paper's pattern runs on unbroken across them.
@@ -95,19 +94,26 @@ function place(prop: Prop, x: number, z: number, yaw: number, room: Room): void 
   }
 }
 
-/** The room inside the front door. Its lamps are built round the house's lights, made before it. */
-export function buildRoom(mats: Materials, quality: Quality, lights: HouseLights): Room {
+/**
+ * The cinema on the first floor, built at floor level and raised to `UP` as a whole. Its lamps are
+ * built round the house's lights, made before it. The stairs from the hall come up through its floor.
+ */
+export function buildRoom(mats: Materials, _quality: Quality, lights: HouseLights): Room {
   const group = new Group();
+  group.position.y = UP;
   const { halfWidth: W, halfDepth: D, height: H } = ROOM;
 
-  add(group, worldUV(new BoxGeometry(W * 2 + 0.3, 0.1, D * 2 + 0.3), 2), mats.floor, { y: -0.05, cast: false });
+  // The floorboards round the stairwell. They cast shadows: the lamps' light stays out of the hall below.
+  for (const p of wallPieces({ x0: -W - 0.15, x1: W + 0.15, y0: -D - 0.15, y1: D + 0.15 }, [{ x0: WELL.x0, x1: WELL.x1 + 0.2, y0: WELL.z0, y1: WELL.z1 + 0.2 }])) {
+    add(group, worldUV(new BoxGeometry(p.x1 - p.x0, 0.1, p.y1 - p.y0).translate((p.x0 + p.x1) / 2, -0.05, (p.y0 + p.y1) / 2), 2), mats.floor);
+  }
+  stairwell(mats, group);
   add(group, worldUV(new BoxGeometry(W * 2 + 0.3, 0.1, D * 2 + 0.3), 2), mats.plaster, { y: H + 0.05, cast: false });
   // Ceiling rose. The profile runs from its lowest point up to the rim so the faces point down into
   // the room, and it has no flat top: a top lying in the ceiling's own plane flickers against it.
   add(group, turned([[0, -0.13], [0.16, -0.12], [0.2, -0.08], [0.36, -0.07], [0.4, -0.04], [0.52, -0.02], [0.5, 0.01]], 48), mats.plaster, { y: H, cast: false });
   for (const [length, x, z, yaw] of [[W * 2, 0, -D, 0], [W * 2, 0, D, Math.PI], [D * 2, -W, 0, Math.PI / 2], [D * 2, W, 0, -Math.PI / 2]] as const) {
-    // The wall behind the guests has the front door in it.
-    const w = wall(mats, length, z === D ? { x: 0, w: DOORWAY.w, h: DOORWAY.h } : undefined);
+    const w = wall(mats, length);
     w.position.set(x, 0, z);
     w.rotation.y = yaw;
     group.add(w);
@@ -119,12 +125,11 @@ export function buildRoom(mats: Materials, quality: Quality, lights: HouseLights
 
   const lamps = lights.lamps.map((pool) => lamp(mats, pool));
   const gram = gramophone(mats), set = tv(mats), proj = projector(mats);
-  const mirror = pierGlass(mats, quality.mirror);
-  const room: Room = { group, boxes: [], seats: [], lamps, mirror, gramophone: gram, tv: set, projector: proj, fill, show: () => {} };
+  const room: Room = { group, boxes: [], seats: [], lamps, gramophone: gram, tv: set, projector: proj, fill, show: () => {} };
 
   const make: Record<string, () => Prop> = {
     futon: () => futon(mats), wingback: () => wingback(mats), armchair: () => armchair(mats),
-    bookshelf: () => bookshelf(mats), phone: () => phoneTable(mats),
+    bookshelf: () => bookshelf(mats),
     lampA: () => lamps[0], lampB: () => lamps[1], gramophone: () => gram, tv: () => set,
   };
   for (const item of LAYOUT) place(make[item.prop](), item.x, item.z, item.yaw, room);
@@ -134,8 +139,7 @@ export function buildRoom(mats: Materials, quality: Quality, lights: HouseLights
   const win = nightWindow(mats, Math.PI / 2);
   win.position.set(-W, 1.75, -1.3); win.rotation.y = Math.PI / 2;
   proj.object.position.set(0, 2.42, D); proj.object.rotation.y = Math.PI;
-  mirror.object.position.set(MIRROR.x, 0, MIRROR.z); mirror.object.rotation.y = Math.PI;
-  group.add(win, proj.object, mirror.object);
+  group.add(win, proj.object);
 
   const hang: [number, number, number, number][] = [[-W, 1.7, 1.55, Math.PI / 2], [-W, 2.0, 2.3, Math.PI / 2], [-W, 1.65, 3.05, Math.PI / 2], [W, 1.75, 0.55, -Math.PI / 2], [W, 2.02, 3.0, -Math.PI / 2], [2.6, 1.85, D, Math.PI]];
   hang.forEach(([x, y, z, yaw], i) => {
@@ -146,4 +150,39 @@ export function buildRoom(mats: Materials, quality: Quality, lights: HouseLights
   mergeStatic(group);
   room.show = shower(group);
   return room;
+}
+
+/**
+ * A banister: turned balusters under a moulded handrail, from (x0, y0, z0) to (x1, y1, z1) on the
+ * floor of `g`; sloped when the two ends are at different heights, as up a flight of stairs.
+ */
+export function banister(mats: Materials, g: Group, x0: number, z0: number, x1: number, z1: number, y0 = 0, y1 = y0): void {
+  const rail = mats.wood(PALETTE.mahogany, 0.6), baluster = mats.wood(PALETTE.walnut);
+  const length = Math.hypot(x1 - x0, z1 - z0, y1 - y0), flat = Math.hypot(x1 - x0, z1 - z0);
+  const top = 0.92;
+  const handrail = add(g, rbox(0.07, 0.06, length, 0.02), rail, { x: (x0 + x1) / 2, y: (y0 + y1) / 2 + top, z: (z0 + z1) / 2 });
+  // Turned to the run, then tipped up to the slope.
+  handrail.rotation.set(-Math.atan2(y1 - y0, flat), Math.atan2(x1 - x0, z1 - z0), 0, 'YXZ');
+  const n = Math.max(2, Math.round(flat / 0.13));
+  const shape = turned([[0, 0], [0.022, 0], [0.022, 0.08], [0.014, 0.12], [0.02, 0.3], [0.012, 0.6], [0.016, 0.85], [0.014, top], [0, top]], 8);
+  for (let i = 1; i < n; i++) {
+    const t = i / n;
+    add(g, shape, baluster, { x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, z: z0 + (z1 - z0) * t, cast: false });
+  }
+  for (const [x, z, y] of [[x0, z0, y0], [x1, z1, y1]]) add(g, rbox(0.09, top + 0.1, 0.09, 0.012), rail, { x, y: y + (top + 0.1) / 2, z });
+}
+
+/** The edge of the stairwell in the cinema's floor: lined down to the hall's ceiling, and railed round. */
+function stairwell(mats: Materials, g: Group): void {
+  const trim = mats.wood(PALETTE.mahogany);
+  const deep = UP - ROOM.height + 0.1;
+  // Lining boards on the two open sides, from the floor down to the hall's ceiling.
+  add(g, rbox(WELL.x1 - WELL.x0, deep, 0.03, 0.006), trim, { x: (WELL.x0 + WELL.x1) / 2, y: -deep / 2, z: WELL.z0 });
+  add(g, rbox(0.03, deep, WELL.z1 - WELL.z0, 0.006), trim, { x: WELL.x0, y: -deep / 2, z: (WELL.z0 + WELL.z1) / 2 });
+  // The rail runs along the open side and down the near end, leaving the end where the stairs arrive open.
+  banister(mats, g, WELL.x1 - 0.06, WELL.z0, WELL.x0, WELL.z0);
+  banister(mats, g, WELL.x0, WELL.z0, WELL.x0, WELL.z0 + 0.8);
+  // Where the well opens the cinema's two walls down to the hall, their paper is carried on down.
+  add(g, rbox(WELL.x1 - WELL.x0, deep, 0.02, 0), mats.wallpaper, { x: (WELL.x0 + WELL.x1) / 2, y: -deep / 2, z: WELL.z1 - 0.01, cast: false });
+  add(g, rbox(0.02, deep, WELL.z1 - WELL.z0, 0), mats.wallpaper, { x: WELL.x1 - 0.01, y: -deep / 2, z: (WELL.z0 + WELL.z1) / 2, cast: false });
 }

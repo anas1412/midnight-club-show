@@ -8,6 +8,9 @@ import type { FollowCamera } from './camera';
 import { nearestFreeSeat, standPoint, type Seat } from './seats';
 
 const WALK = 1.15, RUN = 2.1;
+
+/** One floor of the house as a walker knows it. */
+export interface Level { boxes: readonly Box[]; bounds: Bounds; seats: Seat[] }
 const eye = new Vector3();
 const REST = { x: 0, z: 0 };
 
@@ -64,6 +67,15 @@ export class Player {
     this.remote = null;
     this.speed = 0; this.rising = 0;
     this.x = x; this.z = z; this.yaw = yaw;
+  }
+
+  /** How high the floor this guest is on stands: the hall's, or the cinema's upstairs. */
+  floor = 0;
+
+  /** Moves the guest to another floor: its walls, furniture and seats, and its height. */
+  setLevel(level: Level): void {
+    this.boxes = level.boxes; this.bounds = level.bounds; this.seats = level.seats;
+    this.floor = level.bounds.floor ?? 0;
   }
 
   /** Hands the keyboard and camera to this guest. */
@@ -181,7 +193,7 @@ export class Player {
       m.gazeYaw = angleDelta(this.yaw, Math.atan2(dx, dz));
       m.gazePitch = 0;
     }
-    this.character.place(this.x, this.z, this.yaw);
+    this.character.place(this.x, this.z, this.yaw, this.floor);
     this.character.update(dt, m);
     if (!this.active) { this.character.group.visible = true; return; }
     this.view.update(dt, this.character.anchor(eye));

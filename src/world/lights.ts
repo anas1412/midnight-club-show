@@ -18,6 +18,8 @@ export interface HouseLights {
   porch: PointLight;
   /** The moon over the street. */
   moon: DirectionalLight;
+  /** The lantern hanging in the hall. It casts no shadow. */
+  hall: PointLight;
 }
 
 export function houseLights(scene: Object3D, shadowSize: number): HouseLights {
@@ -31,10 +33,11 @@ export function houseLights(scene: Object3D, shadowSize: number): HouseLights {
     return pool;
   });
   const porch = new PointLight(0xffc27a, 0, 7, 2);
+  const hall = new PointLight(0xffc98a, 0, 9, 2);
   const moon = new DirectionalLight(0x9fb4ff, 0);
   moon.position.set(-7, 11, 16);
   moon.target.position.set(0, 2, 4);
-  scene.add(fill, porch, moon, moon.target);
+  scene.add(fill, porch, hall, moon, moon.target);
   for (const pool of lamps) scene.add(pool, pool.target);
-  return { fill, lamps, porch, moon };
+  return { fill, lamps, porch, moon, hall };
 }

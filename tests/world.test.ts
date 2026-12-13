@@ -9,7 +9,8 @@ import { usable } from '../src/net/relay';
 import { CHANNELS, readChannels, videoId } from '../src/show/channels';
 import { loudness } from '../src/net/voice';
 import { isMessage, pickFree, roomCode, successors, validCode } from '../src/net/protocol';
-import { FIXTURES, STANDING } from '../src/world/layout';
+import { FIXTURES, HALL, MIRROR, STAIR_PATH, STAIRS, STANDING, UP, WELL } from '../src/world/layout';
+import { along, pathLength } from '../src/player/doorway';
 
 const bounds: Bounds = { halfWidth: 4.5, halfDepth: 4, height: 3.1 };
 
@@ -30,10 +31,11 @@ describe('room protocol', () => {
     expect(validCode('abc')).toBe(false);
   });
   it('accepts a sound message and refuses a broken one', () => {
-    const s = { i: 2, x: 1, z: -2, yaw: 0.5, seat: -1, speed: 1, gy: 0, gp: 0 };
+    const s = { i: 2, x: 1, z: -2, yaw: 0.5, seat: -1, speed: 1, gy: 0, gp: 0, f: 1 };
     expect(isMessage({ t: 'state', s })).toBe(true);
     expect(isMessage({ t: 'state', s: { ...s, x: Infinity } })).toBe(false);
     expect(isMessage({ t: 'state', s: { ...s, i: -1 } })).toBe(false);
+    expect(isMessage({ t: 'state', s: { ...s, f: 2 } })).toBe(false);
     expect(isMessage({ t: 'welcome', you: 1, taken: ['x'], sharing: -1, host: 0, lock: false, show: false, channel: 0, ids: [] })).toBe(false);
     expect(isMessage({ t: 'hello', taken: [0, 3] })).toBe(true);
     expect(isMessage({ t: 'pick', i: 2 })).toBe(true);
@@ -209,5 +211,37 @@ describe('game state', () => {
     s.go('room');
     s.go('title');
     expect(seen).toEqual(['title>room', 'room>title']);
+  });
+});
+
+describe('two floors', () => {
+  it('climbs the stairs steadily from the hall floor to the cinema floor', () => {
+    expect(STAIR_PATH[0].y).toBe(0);
+    expect(STAIR_PATH[STAIR_PATH.length - 1].y).toBe(UP);
+    for (let i = 1; i < STAIR_PATH.length; i++) expect(STAIR_PATH[i].y).toBeGreaterThanOrEqual(STAIR_PATH[i - 1].y);
+    const total = pathLength(STAIR_PATH);
+    let last = -1;
+    for (let d = 0; d <= total; d += 0.1) {
+      const at = along(STAIR_PATH, d);
+      expect(at.y).toBeGreaterThanOrEqual(last - 1e-9);
+      last = at.y;
+    }
+    expect(along(STAIR_PATH, total).y).toBe(UP);
+  });
+  it('keeps walls round a floor that is not centred on the origin', () => {
+    const hall: Bounds = { halfWidth: 2, halfDepth: 1, height: 3, x: 3, z: -1 };
+    const p = { x: 0, z: 0 };
+    pushOut(p, 0.3, [], hall);
+    expect(p).toEqual({ x: 1.3, z: -0.3 });
+  });
+  it('lets the camera arm reach to the ceiling of an upper floor, not the ground floor', () => {
+    const upper: Bounds = { halfWidth: 4, halfDepth: 4, height: 3, floor: 3.4 };
+    expect(castArm({ x: 0, y: 5, z: 0 }, { x: 0, y: 1, z: 0 }, 10, [], upper, 0)).toBeCloseTo(1.4);
+  });
+  it('arrives at the top clear of the stairwell rail, and the foot clear of the stairs', () => {
+    const top = STAIR_PATH[STAIR_PATH.length - 1];
+    expect(top.x < WELL.x0 || top.z < WELL.z0).toBe(true);
+    expect(STAIRS.foot.z).toBeLessThan(STAIRS.first.z0);
+    expect(MIRROR.stand.x).toBeGreaterThan(HALL.x0);
   });
 });

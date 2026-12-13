@@ -1,5 +1,5 @@
-/** Walking in and out through the front door: the way taken, and where along it a walker is. */
-export interface Point { x: number; z: number }
+/** Walking in and out through the front door and up and down the stairs: the way taken, and where along it a walker is. */
+export interface Point { x: number; z: number; /** Height of the floor or step there; 0 unless given. */ y?: number }
 
 /** Total length of a path of straight legs. */
 export function pathLength(path: readonly Point[]): number {
@@ -12,19 +12,20 @@ export function pathLength(path: readonly Point[]): number {
  * Where a walker is after covering `distance` metres of `path`, the way the leg they are on
  * runs (yaw 0 faces +Z), and whether they have reached its end.
  */
-export function along(path: readonly Point[], distance: number): { x: number; z: number; yaw: number; done: boolean } {
+export function along(path: readonly Point[], distance: number): { x: number; y: number; z: number; yaw: number; done: boolean } {
   let left = Math.max(0, distance);
   for (let i = 1; i < path.length; i++) {
     const a = path[i - 1], b = path[i], leg = Math.hypot(b.x - a.x, b.z - a.z);
     const yaw = Math.atan2(b.x - a.x, b.z - a.z);
     if (left <= leg || i === path.length - 1) {
       const t = leg > 0 ? Math.min(1, left / leg) : 1;
-      return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, yaw, done: i === path.length - 1 && left >= leg };
+      const ya = a.y ?? 0, yb = b.y ?? 0;
+      return { x: a.x + (b.x - a.x) * t, y: ya + (yb - ya) * t, z: a.z + (b.z - a.z) * t, yaw, done: i === path.length - 1 && left >= leg };
     }
     left -= leg;
   }
   const end = path[path.length - 1];
-  return { x: end.x, z: end.z, yaw: 0, done: true };
+  return { x: end.x, y: end.y ?? 0, z: end.z, yaw: 0, done: true };
 }
 
 /**
