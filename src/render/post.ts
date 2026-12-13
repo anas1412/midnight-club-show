@@ -6,6 +6,7 @@ import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import type { GpuTimer } from './gpu-timer';
 import type { Quality } from './quality';
 
 const GradeShader = {
@@ -102,18 +103,22 @@ export class Post {
   private bloom?: UnrealBloomPass;
   private grade: ShaderPass;
 
-  constructor(renderer: WebGLRenderer, scene: Scene, camera: Camera, quality: Quality) {
+  constructor(renderer: WebGLRenderer, scene: Scene, camera: Camera, quality: Quality, timer?: GpuTimer) {
     const size = renderer.getDrawingBufferSize(new Vector2());
     // Only the scene itself is anti-aliased. The effect buffers are plain, so each
     // effect is one full-screen draw instead of a 4x draw plus a resolve.
     const target = new WebGLRenderTarget(size.x, size.y, { type: HalfFloatType });
     this.composer = new EffectComposer(renderer, target);
-    this.composer.addPass(quality.msaa ? new SmoothScenePass(scene, camera, size.x, size.y, quality.msaa) : new RenderPass(scene, camera));
+    const labels: string[] = [];
+    const add = (pass: Pass, label: string): void => { this.composer.addPass(pass); labels.push(label); };
+    add(quality.msaa ? new SmoothScenePass(scene, camera, size.x, size.y, quality.msaa) : new RenderPass(scene, camera), 'scene');
     if (quality.ambientOcclusion) {
+      // Occlusion draws its own half-size depth and normals. Reading the scene pass's full-size depth
+      // instead was measured slower on a GTX 1650 (3.4 ms against 2.2 ms): rebuilding normals from depth costs more than the extra draw.
       const ao = new RoomAO(scene, camera, size.x, size.y);
       ao.updateGtaoMaterial({ radius: 0.42, distanceExponent: 1.6, thickness: 1.2, scale: 1.25, samples: 8 });
       ao.blendIntensity = 1.0;
-      this.composer.addPass(ao);
+      add(ao, 'occlusion');
     }
     if (quality.bloom) {
       this.bloom = new UnrealBloomPass(new Vector2(size.x, size.y), 0.32, 0.7, 1.0);
@@ -123,11 +128,20 @@ export class Post {
       blend.blending = CustomBlending;
       blend.blendSrc = OneFactor; blend.blendDst = OneFactor;
       blend.blendSrcAlpha = ZeroFactor; blend.blendDstAlpha = OneFactor;
-      this.composer.addPass(this.bloom);
+      add(this.bloom, 'bloom');
     }
     this.grade = new ShaderPass(GradeShader);
-    this.composer.addPass(this.grade);
-    this.composer.addPass(new OutputPass());
+    add(this.grade, 'grade');
+    add(new OutputPass(), 'output');
+    // Each pass is timed on the graphics card under a short name, for the test readout.
+    // The scene pass includes the lamps' shadow maps, which are drawn inside it.
+    if (timer) {
+      this.composer.passes.forEach((pass, i) => {
+        const name = labels[i];
+        const render = pass.render.bind(pass);
+        pass.render = (...args: Parameters<Pass['render']>) => timer.time(name, () => render(...args));
+      });
+    }
   }
 
   setSize(width: number, height: number, pixelRatio: number): void {

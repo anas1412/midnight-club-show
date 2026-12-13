@@ -6,6 +6,7 @@ import { contain } from '../src/show/share';
 import { loudnessAt, quadTransform } from '../src/show/tube';
 import { tidy } from '../src/ui/chat';
 import { usable } from '../src/net/relay';
+import { CHANNELS, readChannels, videoId } from '../src/show/channels';
 import { loudness } from '../src/net/voice';
 import { isMessage, pickFree, roomCode, successors, validCode } from '../src/net/protocol';
 import { FIXTURES, STANDING } from '../src/world/layout';
@@ -21,7 +22,7 @@ describe('room protocol', () => {
     expect(successors([4, 0, 2, 7], 0)).toEqual([2, 4, 7]);
     expect(successors([7, 2, 4, 0], 0)).toEqual([2, 4, 7]);
     expect(successors([3], 3)).toEqual([]);
-    expect(isMessage({ t: 'welcome', you: 1, taken: [0], sharing: -1, host: 0, lock: true, show: true, ids: [[0, 'abc']] })).toBe(true);
+    expect(isMessage({ t: 'welcome', you: 1, taken: [0], sharing: -1, host: 0, lock: true, show: true, channel: 0, ids: [[0, 'abc']] })).toBe(true);
     expect(isMessage({ t: 'lock', on: 'yes' })).toBe(false);
   });
   it('makes room codes that pass its own check', () => {
@@ -33,7 +34,7 @@ describe('room protocol', () => {
     expect(isMessage({ t: 'state', s })).toBe(true);
     expect(isMessage({ t: 'state', s: { ...s, x: Infinity } })).toBe(false);
     expect(isMessage({ t: 'state', s: { ...s, i: -1 } })).toBe(false);
-    expect(isMessage({ t: 'welcome', you: 1, taken: ['x'], sharing: -1, host: 0, lock: false, show: false, ids: [] })).toBe(false);
+    expect(isMessage({ t: 'welcome', you: 1, taken: ['x'], sharing: -1, host: 0, lock: false, show: false, channel: 0, ids: [] })).toBe(false);
     expect(isMessage({ t: 'hello', taken: [0, 3] })).toBe(true);
     expect(isMessage({ t: 'pick', i: 2 })).toBe(true);
     expect(isMessage({ t: 'pick', i: -1 })).toBe(false);
@@ -79,6 +80,27 @@ describe('chat and music', () => {
       const [px, py] = at(x, y);
       expect(px).toBeCloseTo(pts[k * 2], 3); expect(py).toBeCloseTo(pts[k * 2 + 1], 3);
     });
+  });
+});
+
+describe('television channels', () => {
+  it('reads the video id from every kind of YouTube link', () => {
+    for (const link of ['https://www.youtube.com/watch?v=nR-Zen2s2Qw', 'https://youtu.be/nR-Zen2s2Qw', 'https://www.youtube.com/live/nR-Zen2s2Qw?si=x',
+      'https://www.youtube-nocookie.com/embed/nR-Zen2s2Qw', 'https://m.youtube.com/watch?v=nR-Zen2s2Qw&t=3', 'nR-Zen2s2Qw']) expect(videoId(link)).toBe('nR-Zen2s2Qw');
+    expect(videoId('https://example.com/watch?v=nR-Zen2s2Qw')).toBeNull();
+    expect(videoId('https://www.youtube.com/@NemosDreamscapes/streams')).toBeNull();
+  });
+  it('keeps readable entries once each, and names the unnamed', () => {
+    const list = readChannels({ channels: [{ name: 'A', link: 'https://youtu.be/nR-Zen2s2Qw' }, { link: 'https://youtu.be/nR-Zen2s2Qw' }, { name: 'Bad', link: 'nope' }, { link: '37O8vwdgonY' }] });
+    expect(list).toEqual([{ name: 'A', id: 'nR-Zen2s2Qw' }, { name: 'Channel 2', id: '37O8vwdgonY' }]);
+    expect(readChannels(null)).toEqual([]);
+  });
+  it('reads every channel in the shipped list', () => {
+    expect(CHANNELS.length).toBe(10);
+  });
+  it('accepts a channel message and refuses a bad one', () => {
+    expect(isMessage({ t: 'channel', i: 3 })).toBe(true);
+    expect(isMessage({ t: 'channel', i: -1 })).toBe(false);
   });
 });
 

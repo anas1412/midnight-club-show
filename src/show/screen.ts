@@ -18,6 +18,8 @@ export interface ShowScreen {
   media(): HTMLVideoElement | HTMLCanvasElement;
   /** Hides the screen's own frame, leaving only the picture. */
   setBare(bare: boolean): void;
+  /** The light the picture throws on the room; out of the scene while the screen is dark. */
+  readonly spill: SpotLight;
 }
 
 /** A roll-down projection screen with a built-in test reel. Origin on the floor at the wall face; faces +Z. */
@@ -70,6 +72,7 @@ export function showScreen(mats: Materials): ShowScreen {
 
   return {
     object: g,
+    spill,
     pictureSize: () => ({ w: W * picture.scale.x, h: H * picture.scale.y }),
     media: () => share?.video ?? canvas,
     setBare(bare) {
@@ -99,6 +102,8 @@ export function showScreen(mats: Materials): ShowScreen {
       film.color.setScalar(0.62 * (1 - level));
       // Enough to pick the audience out of the dark, not enough to light the room.
       spill.intensity = 6 * level * flicker;
+      // Every light in the scene is paid for by every lit pixel, whatever its brightness, so a light that gives nothing is taken out of the scene.
+      spill.visible = level > 0.005;
     },
   };
 }

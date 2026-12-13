@@ -6,6 +6,8 @@ import { PALETTE, type Prop } from '../prop';
 export interface LampProp extends Prop {
   /** Sets the lamp's brightness, 0 (off) to 1 (full). */
   setLevel(level: number): void;
+  /** The glow through the shade. Whoever dims the lamps also switches this out of the scene when it gives nothing. */
+  readonly glow: PointLight;
 }
 
 const AMBER = 0xffb868;
@@ -50,6 +52,7 @@ export function lamp(mats: Materials, shadowSize: number): LampProp {
 
   return {
     object: g,
+    glow,
     boxes: [{ x: 0, z: 0, w: 0.4, d: 0.4, h: 1.75 }],
     seats: [],
     setLevel(level: number) {

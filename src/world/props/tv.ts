@@ -10,6 +10,8 @@ export interface TvProp extends Prop {
   setPower(power: number, time: number): void;
   /** The screen's corners in the world: top-left, top-right, bottom-right, bottom-left as a viewer sees them. */
   corners(): Vector3[];
+  /** Turns a channel knob one stop: 0 is the top knob (forward), 1 the bottom (back). */
+  turnKnob(which: 0 | 1): void;
   /** Shows the music programme: bars that bounce with the tune. `pulse` 0..1 is how fresh the beat is. */
   programme(level: number, time: number, pulse: number): void;
 }
@@ -80,7 +82,14 @@ export function tv(mats: Materials): TvProp {
 
   add(g, rbox(0.3, 0.5, 0.02, 0.01), mats.felt(PALETTE.cream), { x: 0.4, y: 0.64, z: 0.236 });
   const knob = turned([[0, 0], [0.04, 0], [0.042, 0.012], [0.03, 0.03], [0, 0.032]], 16);
-  for (const y of [0.76, 0.62]) add(g, knob, mats.brass, { x: 0.4, y, z: 0.246, rx: Math.PI / 2 });
+  // The two knobs change channel: the top one forward, the bottom one back. They turn, so they stay out of the merge.
+  const knobs = [0.76, 0.62].map((y) => {
+    const k = add(g, knob, mats.brass, { x: 0.4, y, z: 0.246, rx: Math.PI / 2 });
+    k.userData.dynamic = true;
+    // A pointer line across the face, so a turn can be seen on a round knob.
+    add(k, rbox(0.008, 0.004, 0.05, 0.002), mats.bakelite, { y: 0.033, cast: false });
+    return k;
+  });
   add(g, turned([[0, 0], [0.05, 0], [0.04, 0.02], [0, 0.025]], 14), mats.bakelite, { y: 0.95 });
   for (const s of [-1, 1]) add(g, new CylinderGeometry(0.004, 0.004, 0.5, 6), mats.brass, { x: s * 0.11, y: 1.18, rz: s * -0.42 });
 
@@ -89,6 +98,10 @@ export function tv(mats: Materials): TvProp {
     object: g,
     boxes: [{ x: 0, z: 0, w: 1.3, d: 0.6, h: 1.0 }],
     seats: [],
+    turnKnob(which: 0 | 1) {
+      // A click round to the next stop, an eighth of a turn.
+      knobs[which].rotation.y += (which === 0 ? -1 : 1) * Math.PI / 4;
+    },
     setPower(power: number, time: number) { paneMat.uniforms.power.value = power; paneMat.uniforms.time.value = time; },
     corners: () => [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => pane.localToWorld(new Vector3(x * SW / 2, y * SH / 2, 0))),
     programme(level: number, time: number, pulse: number) {

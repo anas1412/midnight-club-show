@@ -29,6 +29,8 @@ export interface SessionEvents {
   voice(i: number, stream: MediaStream | null): void;
   /** The host started or stopped the show. */
   show(on: boolean): void;
+  /** Someone turned the television to channel `i`. */
+  channel(i: number): void;
   /** Whoever played guest `from` plays `to` now. Equal numbers: this browser asked and was refused. */
   swapped(from: number, to: number): void;
   /** Guest `by` said something in the room. */
@@ -61,6 +63,8 @@ export class Session {
   locked = false;
   /** Whether the show is running, as the host last said. */
   private showing = false;
+  /** The television's channel, as last agreed. */
+  private tuned = 0;
   private peer: Peer | null = null;
   /** Host: every guest's connection, by the guest they play. Guest: the host under key -1. */
   private links = new Map<number, DataConnection>();
@@ -202,6 +206,12 @@ export class Session {
     this.send({ t: 'show', on });
   }
 
+  /** Turns the television for the whole room. The host tells everyone; a guest tells the host, who passes it on. */
+  setChannel(i: number): void {
+    this.tuned = i;
+    if (this.online) this.send({ t: 'channel', i });
+  }
+
   /** Host only: whether guests may share their screens. */
   setLock(locked: boolean): void {
     if (!this.isHost || this.locked === locked) return;
@@ -319,7 +329,7 @@ export class Session {
         this.links.set(mine, conn);
         this.heard.set(mine, Date.now());
         this.everyone.add(mine);
-        void conn.send({ t: 'welcome', you: mine, taken: others, sharing: this.sharer, host: this.me, lock: this.locked, show: this.showing, ids: [...this.ids] } satisfies Message);
+        void conn.send({ t: 'welcome', you: mine, taken: others, sharing: this.sharer, host: this.me, lock: this.locked, show: this.showing, channel: this.tuned, ids: [...this.ids] } satisfies Message);
         this.ids.set(mine, conn.peer);
         this.relay({ t: 'join', i: mine, id: conn.peer }, mine);
         this.linkVoices();
@@ -393,6 +403,7 @@ export class Session {
     if (data.t === 'state' && data.s.i === i) { this.on.state(data.s); this.relay(data, i); }
     else if (data.t === 'chat' && data.by === i) { this.on.chat(i, data.text); this.relay(data, i); }
     else if (data.t === 'swap' && data.from === i) this.grant(i, data.to);
+    else if (data.t === 'channel') { this.tuned = data.i; this.on.channel(data.i); this.relay(data, i); }
     else if (data.t === 'share' && data.by === i) {
       if (data.on && this.locked) void this.links.get(i)?.send({ t: 'share', on: false, by: i } satisfies Message);
       else if (data.on) { this.sharer = i; this.relay(data, i); }
@@ -434,6 +445,8 @@ export class Session {
       this.on.note('');
       this.on.assigned(data.you);
       this.on.show(data.show);
+      this.tuned = data.channel;
+      this.on.channel(data.channel);
       this.on.roster([...this.everyone]);
       this.on.changed();
       this.linkVoices();
@@ -448,6 +461,7 @@ export class Session {
     } else if (data.t === 'swap') {
       if (data.to === data.from) this.on.swapped(data.from, data.from); else this.rename(data.from, data.to);
     } else if (data.t === 'show') { this.on.show(data.on); }
+    else if (data.t === 'channel') { this.tuned = data.i; this.on.channel(data.i); }
     else if (data.t === 'handover') {
       // Remembered, not acted on: the old host still holds the room's name for a moment.
       // When its link closes, this is who everyone turns to.

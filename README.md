@@ -22,6 +22,12 @@ Then open http://127.0.0.1:5173.
 | `npm run typecheck` | TypeScript check |
 | `npm test` | Unit tests |
 
+## Television channels
+
+The set in the corner plays YouTube live streams. The list is in [`src/show/channels.json`](src/show/channels.json): one entry per channel, a `name` and a `link` (any YouTube link to the video, or its id). Change it, push, and the next build has the new list.
+
+In the game, walk up to the set and press the interact key; left and right turn the knobs. Everyone in a shared room sees the same channel. A channel that has gone off the air is skipped.
+
 ## Layout
 
 | Folder | Contents |

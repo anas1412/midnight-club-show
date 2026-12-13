@@ -12,10 +12,12 @@ import { FollowCamera } from './player/camera';
 import { Player } from './player/controller';
 import { createMaterials } from './render/materials/library';
 import { Post } from './render/post';
+import { GpuTimer } from './render/gpu-timer';
 import { qualityFor } from './render/quality';
 import { applyEnvironment, createRenderer, gpuName } from './render/renderer';
 import { SCREEN, showScreen } from './show/screen';
 import { ScreenShare } from './show/share';
+import { CHANNELS } from './show/channels';
 import { loudnessAt, Tube } from './show/tube';
 import { Chat } from './ui/chat';
 import { Voice } from './net/voice';
@@ -63,7 +65,8 @@ for (const one of players) one.others = players.filter((p) => p !== one);
 let player = players[0];
 player.takeControl();
 const guest = player.character;
-const post = new Post(renderer, scene, camera, quality);
+const gpu = new GpuTimer(renderer);
+const post = new Post(renderer, scene, camera, quality, gpu);
 // The home screen: play alone, host or join, then choose a guest.
 let mode: 'solo' | 'host' | 'join' = 'solo';
 const home = (): void => hud.menu.show({ step: 'home', invitedTo: validCode(roomParam) ? roomParam : '' });
@@ -167,6 +170,7 @@ const hud = new Hud(document.body, input.bindings, {
     // Out of the room and back to the home screen. In a shared room the others stay;
     // if this was the host, the next guest in line takes the room over.
     cancelDressing();
+    stopTuning();
     if (share.active) share.stop();
     showOn = false; leanIn = false;
     if (session.online) session.close();
@@ -259,6 +263,7 @@ const session = new Session(players.length, {
     listPeople();
   },
   show: (on) => { showOn = on || share.active; },
+  channel: (i) => { offAir = 0; tuneTo(i, false); },
   swapped: (from, to) => {
     if (dressing?.asked && from === dressing.from) {
       if (to === from) { dressing.asked = false; wear(from); showDressing('Someone just took that guest'); }
@@ -306,8 +311,49 @@ const roomParam = (params.get('room') ?? '').toUpperCase();
 const chat = new Chat(hud.element, (text) => { chat.add(player.character.name, text); session.say(text); }, () => canvas.focus());
 // The television plays when the big screen is dark.
 const tvAt = LAYOUT.find((p) => p.prop === 'tv')!;
-const tube = new Tube(document.body, canvas);
+const tube = new Tube(document.body, canvas, CHANNELS[0]?.id ?? '');
 const tvCorners = room.tv.corners();
+
+// The television's channels: the list in show/channels.json. Anyone in the room may turn the set,
+// and it turns for everyone. Stand before it and use the knobs: top forward, bottom back.
+let channel = 0;
+/** Channels found off the air in a row; once every one has been, the set stops looking. */
+let offAir = 0;
+// Where to stand to turn the knobs: in front of the set and off to the knobs' side, so the picture is not hidden behind you.
+const TV_SIDE = 0.75, TV_FRONT = 0.85;
+const TV_STAND = {
+  x: tvAt.x + Math.cos(tvAt.yaw) * TV_SIDE + Math.sin(tvAt.yaw) * TV_FRONT,
+  z: tvAt.z - Math.sin(tvAt.yaw) * TV_SIDE + Math.cos(tvAt.yaw) * TV_FRONT,
+  reach: 0.9,
+};
+const tuneTo = (i: number, tell: boolean): void => {
+  if (!CHANNELS.length) return;
+  channel = ((i % CHANNELS.length) + CHANNELS.length) % CHANNELS.length;
+  tube.tune(CHANNELS[channel].id);
+  if (tell) session.setChannel(channel);
+  if (tuning) showTuning();
+};
+tube.onDead = () => {
+  if (++offAir >= CHANNELS.length) { hud.say('None of the television\'s channels is on the air'); return; }
+  hud.say(`${CHANNELS[channel].name} is off the air`);
+  // The host moves the whole room on; a guest moves on alone, and the host's word follows if it differs.
+  tuneTo(channel + 1, !session.online || session.isHost);
+};
+let tuning = false;
+const atTv = (): boolean => CHANNELS.length > 0 && !player.seat && Math.hypot(player.x - TV_STAND.x, player.z - TV_STAND.z) < TV_STAND.reach;
+const showTuning = (): void => hud.setChooser({ label: `Channel ${channel + 1} of ${CHANNELS.length}`, name: CHANNELS[channel].name, confirm: 'Done' });
+const startTuning = (): void => {
+  tuning = true;
+  player.standAt(TV_STAND.x, TV_STAND.z, tvAt.yaw + Math.PI);
+  player.takeControl();
+  showTuning();
+};
+const stopTuning = (): void => { tuning = false; hud.setChooser(null); };
+const turnChannel = (by: -1 | 1): void => {
+  offAir = 0;
+  room.tv.turnKnob(by > 0 ? 0 : 1);
+  tuneTo(channel + by, true);
+};
 /** 0 when the set is off, 1 when its picture is fully up. */
 let tvPower = 0;
 const applySound = (): void => { share.setSound(settings.volume, settings.muted); hud.setSound(settings.volume, settings.muted); };
@@ -347,17 +393,24 @@ canvas.addEventListener('click', () => {
   voice.resume();
 });
 document.addEventListener('pointerlockchange', () => {
-  if (!input.locked && state.current === 'room') { cancelDressing(); state.go('paused'); }
+  if (!input.locked && state.current === 'room') { cancelDressing(); stopTuning(); state.go('paused'); }
 });
 input.onAction((action) => {
   if (action === 'fullscreen') { void toggleFullscreen(); return; }
   if (action === 'pause') {
     cancelDressing();
+    stopTuning();
     if (state.current === 'room') { state.go('paused'); input.unlock(); }
     else if (state.current === 'paused') state.go('room');
     return;
   }
   if (state.current !== 'room') return;
+  if (tuning) {
+    if (action === 'left') turnChannel(-1);
+    else if (action === 'right') turnChannel(1);
+    else if (action === 'interact' || action === 'back') stopTuning();
+    return;
+  }
   if (dressing) {
     if (action === 'left') turnDressing(-1);
     else if (action === 'right') turnDressing(1);
@@ -365,7 +418,7 @@ input.onAction((action) => {
     else if (action === 'back') cancelDressing();
     return;
   }
-  if (action === 'interact') { if (leanIn) return; if (atMirror()) startDressing(); else player.interact(); }
+  if (action === 'interact') { if (leanIn) return; if (atMirror()) startDressing(); else if (atTv()) startTuning(); else player.interact(); }
   else if (action === 'show') {
     // In a shared room the show is the host's to start and stop, and it starts and stops for everyone.
     if (session.online && !session.isHost) hud.say('Only the host starts and stops the show');
@@ -404,6 +457,7 @@ const frame = (dt: number, time: number): void => {
   showLevel = lerp(showLevel, showOn ? 1 : 0, damp(2.2, dt));
   const house = 1 - showLevel * 0.985;
   room.lamps.forEach((l, i) => l.setLevel(house * (0.96 + 0.04 * Math.sin(time * 9 + i * 2))));
+  glowsFor(house);
   room.fill.intensity = 0.015 + 0.855 * house;
   // The soft light from all around goes down with the lamps, or the room never gets dark.
   scene.environmentIntensity = 0.02 + 0.28 * house;
@@ -433,7 +487,7 @@ const frame = (dt: number, time: number): void => {
   } else if (state.current !== 'paused') {
     // Watching the film: the mouse and the walk keys do nothing until the view is left.
     const look = input.consumeLook();
-    player.still = leanIn || dressing !== null;
+    player.still = leanIn || dressing !== null || tuning;
     if (!leanIn) view.look(look.dx, look.dy, look.wheel);
     // First steps are learnt by doing them: once the player has walked and looked about, the hints go for good.
     if (!settings.taught) {
@@ -489,27 +543,59 @@ const frame = (dt: number, time: number): void => {
     camera.lookAt(...testCamera.at);
   }
 
-  const idle = state.current === 'room' && !leanIn && !dressing;
+  const idle = state.current === 'room' && !leanIn && !dressing && !tuning;
   const seat = idle ? player.seatInReach() : null;
   hud.setSeated(player.seat !== null);
   hud.setShow(showOn, share.own && share.active);
   hud.setWatching(lean > 0.5);
   if (idle && atMirror()) hud.setPrompt('Change guest', seatAt.set(MIRROR.x, 1.25, MIRROR.z - 0.15), camera);
+  else if (idle && atTv()) hud.setPrompt('Change channel', seatAt.set(tvAt.x + Math.cos(tvAt.yaw) * 0.4 + Math.sin(tvAt.yaw) * 0.25, 0.8, tvAt.z - Math.sin(tvAt.yaw) * 0.4 + Math.cos(tvAt.yaw) * 0.25), camera);
   else if (seat) hud.setPrompt('Sit', seatAt.set(seat.x, seat.y + 0.55, seat.z), camera);
   else hud.setPrompt(null, null, camera);
 
   // While the film covers the window the room is not drawn at all: the graphics card rests.
   if (tvPower > 0.01 && !wasBare) { camera.updateMatrixWorld(); tube.place(tvCorners, camera, innerWidth, innerHeight); }
-  if (!wasBare) { room.mirror.refresh(renderer, scene, camera); post.render(dt, time, 1 - 0.5 * lean, fade); }
+  gpu.active = readout;
+  gpu.collect();
+  if (!wasBare) { gpu.time('mirror', () => room.mirror.refresh(renderer, scene, camera)); post.render(dt, time, 1 - 0.5 * lean, fade); }
   if (readout) {
     const i = renderer.info;
-    hud.setReadout(`${engine.frameMs.toFixed(1)} ms  ${(1000 / engine.frameMs).toFixed(0)} fps\n${i.render.calls} calls  ${(i.render.triangles / 1000).toFixed(0)}k tris\n${settings.quality}  ${renderer.domElement.width}x${renderer.domElement.height}\n${gpuName(renderer)}`);
+    hud.setReadout(`${engine.frameMs.toFixed(1)} ms  ${(1000 / engine.frameMs).toFixed(0)} fps\n${i.render.calls} calls  ${(i.render.triangles / 1000).toFixed(0)}k tris\n${settings.quality}  ${renderer.domElement.width}x${renderer.domElement.height}\n${gpuName(renderer)}\n${gpu.report()}`);
   } else hud.setReadout(null);
 };
 const engine = new Engine(frame);
 renderer.info.autoReset = false;
 const reset = (): void => { renderer.info.reset(); requestAnimationFrame(reset); };
 requestAnimationFrame(reset);
+// Lights that come and go (the screen's spill, the lamps' glow) change which shader every
+// material needs, and so does each pass that redraws the scene its own way (shadows, occlusion).
+// A shader built mid-game stops the frame for as long as it takes, which is the stutter when a
+// show starts. So the room is drawn for real at load, once lit, once mid-fade and once dark with
+// the film running, with nothing left out for being off-camera: every shader play will need is built now.
+/**
+ * Every light in the scene is paid for by every lit pixel, whatever its brightness, so the lamps'
+ * glow is taken out of the scene with the house lights down, where it is not seen. Both lamps
+ * switch together: one on and one off would be one more set of shaders to build.
+ */
+const glowsFor = (house: number): void => { for (const l of room.lamps) l.glow.visible = house > 0.03; };
+const warmLights = (): void => {
+  const skipped: { frustumCulled: boolean }[] = [];
+  scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; skipped.push(o); } });
+  for (const level of [0, 0.5, 1]) {
+    room.lamps.forEach((l) => l.setLevel(1 - level * 0.985));
+    glowsFor(1 - level * 0.985);
+    screen.update(0, level);
+    room.projector.run(level, 0);
+    room.mirror.refresh(renderer, scene, camera);
+    post.render(0, 0, 1, 1);
+  }
+  room.lamps.forEach((l) => l.setLevel(1));
+  glowsFor(1);
+  screen.update(0, 0);
+  room.projector.run(0, 0);
+  for (const o of skipped) o.frustumCulled = true;
+};
+warmLights();
 engine.start();
 
 // Handles for testing from the console.
@@ -517,7 +603,7 @@ Object.assign(window, {
   game: {
     state, players, get player() { return player; }, view, camera, renderer, room, guest, engine, settings, post, scene,
     setLayout: (l: Layout) => { settings.layout = l; saveSettings(settings); useLayout(l); },
-    setShow: (on: boolean) => (showOn = on), share, screen, session, hud,
+    setShow: (on: boolean) => (showOn = on), share, screen, session, hud, tube,
     setLean: (on: boolean) => (leanIn = on),
     enter: () => state.go('room'),
     /** Renders `n` frames back to back and returns the average milliseconds each took, GPU included. */

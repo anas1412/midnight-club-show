@@ -1,7 +1,7 @@
 import { Vector3, Vector4, type Camera } from 'three';
 
-/** The live stream the television is tuned to. */
-export const CHANNEL = 'iXWGnKMCnUc';
+/** How long the stream's clock may stand still before the set does something about it. */
+const STALL = 8000;
 
 /** How loud the set sounds from `distance` metres away, 0..1: full beside it, fading across the room. */
 export function loudnessAt(distance: number): number {
@@ -60,20 +60,105 @@ export class Tube {
   private wanted = false;
   /** What the player last said it was doing: 1 is playing. */
   private playerState = -1;
+  /** Seconds into the stream, as the player last reported. */
+  time = -1;
+  private lastTime = -1;
+  private movedAt = 0;
+  private nudged = false;
+  /** Whether the player has said anything since it was loaded. */
+  private heard = false;
+  /** Reloads since the last time the stream played on its own; resets once it moves. */
+  private reloads = 0;
+  /** Recent player events, newest last: for finding out why the set goes quiet. */
+  readonly log: { at: number; what: string; value: unknown }[] = [];
 
-  constructor(parent: HTMLElement, before: Element | null) {
+  private note(what: string, value: unknown): void {
+    this.log.push({ at: Math.round(performance.now() / 1000), what, value });
+    if (this.log.length > 60) this.log.shift();
+  }
+
+  /** Called when the current channel cannot be played and waiting will not help. */
+  onDead: (id: string) => void = () => {};
+
+  constructor(parent: HTMLElement, before: Element | null, private channel: string) {
     this.layer = document.createElement('div');
     this.layer.className = 'tube';
     parent.insertBefore(this.layer, before);
     addEventListener('message', (e) => {
       if (!this.frame || e.source !== this.frame.contentWindow || typeof e.data !== 'string') return;
+      this.heard = true;
       try {
-        const data = JSON.parse(e.data) as { info?: { playerState?: unknown } };
-        if (typeof data.info?.playerState === 'number') this.playerState = data.info.playerState;
+        const data = JSON.parse(e.data) as { event?: string; info?: unknown };
+        const info = data.info as { playerState?: unknown; currentTime?: unknown } | number | null | undefined;
+        // The player cannot show this stream at all (removed, private, not allowed here) or it has
+        // ended, which for a live stream means it went off the air. Either way it will not come back by waiting.
+        if (data.event === 'onError') { this.note('error', info); this.dead(); }
+        if (info && typeof info === 'object') {
+          if (typeof info.playerState === 'number' && info.playerState !== this.playerState) {
+            this.playerState = info.playerState;
+            this.note('state', info.playerState);
+            if (info.playerState === 0) this.dead();
+          }
+          if (typeof info.currentTime === 'number') { if (info.currentTime !== this.time) this.reloads = 0; this.time = info.currentTime; }
+        }
       } catch { /* not ours */ }
     });
     // Commands sent before the player is ready are lost, so the volume is said again now and then.
-    setInterval(() => { if (this.frame && this.wanted) { this.send('setVolume', [Math.max(0, this.volume)]); if (this.playerState !== 1 && this.playerState !== 3) this.send('playVideo'); } }, 1500);
+    setInterval(() => this.check(), 1500);
+  }
+
+  /**
+   * Keeps the set playing. The channel is a live stream, and a live stream can stall,
+   * end and restart, or fail, and the player does not recover from any of those alone.
+   * Progress is judged by the stream's clock moving, not by what the player says it is
+   * doing: a stalled stream can go on saying it is buffering for ever.
+   */
+  private check(): void {
+    if (!this.frame || !this.wanted) return;
+    // The player only reports back to a page that has asked it to, and a request sent before it
+    // is ready is lost. YouTube's own embed script asks again until the first answer; so does this.
+    if (!this.heard) this.listen();
+    this.send('setVolume', [Math.max(0, this.volume)]);
+    if (this.playerState !== 1 && this.playerState !== 3) this.send('playVideo');
+    const now = performance.now();
+    if (this.time !== this.lastTime) { this.lastTime = this.time; this.movedAt = now; this.nudged = false; return; }
+    if (now - this.movedAt < STALL) return;
+    if (!this.nudged) {
+      // First try asking it to play again.
+      this.nudged = true; this.movedAt = now;
+      this.note('stalled', this.playerState);
+      this.send('playVideo');
+      return;
+    }
+    // Still stuck: load the player afresh, which joins the stream where it is live now.
+    // Each reload that does not help waits longer before the next, so a stream that is down for good is not hammered.
+    this.reloads++;
+    this.note('reload', this.reloads);
+    this.nudged = false;
+    this.movedAt = now + Math.min(120_000, STALL * 2 ** Math.min(this.reloads, 5));
+    this.playerState = -1;
+    this.heard = false;
+    this.frame.src = this.source();
+  }
+
+  private source(): string {
+    return `https://www.youtube-nocookie.com/embed/${this.channel}?autoplay=1&controls=0&disablekb=1&enablejsapi=1&fs=0&iv_load_policy=3&playsinline=1&rel=0&origin=${encodeURIComponent(location.origin)}`;
+  }
+
+  private dead(): void {
+    if (this.wanted) this.onDead(this.channel);
+  }
+
+  /** Tunes the set to another stream. */
+  tune(id: string): void {
+    if (id === this.channel) return;
+    this.channel = id;
+    this.note('tune', id);
+    if (!this.frame) return;
+    this.playerState = -1; this.time = -1; this.lastTime = -1;
+    this.heard = false; this.nudged = false; this.reloads = 0;
+    this.movedAt = performance.now();
+    this.frame.src = this.source();
   }
 
   get playing(): boolean {
@@ -91,11 +176,13 @@ export class Tube {
       f.referrerPolicy = 'strict-origin-when-cross-origin';
       f.title = 'Television';
       f.tabIndex = -1;
-      f.src = `https://www.youtube-nocookie.com/embed/${CHANNEL}?autoplay=1&controls=0&disablekb=1&enablejsapi=1&fs=0&iv_load_policy=3&playsinline=1&rel=0&origin=${encodeURIComponent(location.origin)}`;
-      f.addEventListener('load', () => f.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'));
+      f.src = this.source();
+      f.addEventListener('load', () => this.listen());
       this.layer.appendChild(f);
     } else this.send(on ? 'playVideo' : 'pauseVideo');
     this.layer.classList.toggle('on', on);
+    // Switching on starts the stall clock afresh; a set that was off was not stalled.
+    if (on) { this.movedAt = performance.now(); this.nudged = false; }
   }
 
   /** 0..1. */
@@ -118,6 +205,10 @@ export class Tube {
     }
     this.frame.style.visibility = 'visible';
     this.frame.style.transform = `matrix3d(${quadTransform(W, H, p).map((n) => n.toFixed(6)).join(',')}) translateX(${-SIDE}px)`;
+  }
+
+  private listen(): void {
+    this.frame?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*');
   }
 
   private send(func: string, args: unknown[] = []): void {

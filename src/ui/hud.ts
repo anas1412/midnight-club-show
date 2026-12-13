@@ -59,6 +59,10 @@ export class Hud {
   private dress: HTMLElement;
   private dressName: HTMLElement;
   private dressNote: HTMLElement;
+  private dressLabel: HTMLElement;
+  private dressConfirm: HTMLElement;
+  private dressBack: HTMLElement;
+  private dressLeave: HTMLElement;
   private keyEls: { node: HTMLElement; action: Action }[] = [];
   private layout: Layout = 'qwerty';
 
@@ -137,18 +141,19 @@ export class Hud {
     this.prompt = el('div', 'prompt', this.root);
     this.keycap('interact', this.prompt);
     this.promptText = el('span', 'prompt-text', this.prompt);
-    // At the dressing mirror: who you would be, and the keys that turn through the guests.
+    // A chooser at the bottom: at the mirror, who you would be; at the television, its channel.
+    // Left and right turn through the choices; the keys below say what confirming and leaving do.
     this.dress = el('div', 'dress', this.root);
-    el('div', 'dress-label', this.dress).textContent = 'At the mirror';
+    this.dressLabel = el('div', 'dress-label', this.dress);
     const turn = el('div', 'dress-row', this.dress);
     this.keycap('left', turn);
     this.dressName = el('div', 'dress-name', turn);
     this.keycap('right', turn);
     const keys = el('div', 'dress-keys', this.dress);
     this.keycap('interact', keys);
-    el('span', 'legend-label', keys).textContent = 'Wear';
-    this.keycap('back', keys);
-    el('span', 'legend-label', keys).textContent = 'Step away';
+    this.dressConfirm = el('span', 'legend-label', keys);
+    this.dressBack = this.keycap('back', keys);
+    this.dressLeave = el('span', 'legend-label', keys);
     this.dressNote = el('div', 'dress-note', this.dress);
     this.readout = el('pre', 'readout', this.root);
     this.fps = el('div', 'fps', this.root);
@@ -240,8 +245,22 @@ export class Hud {
 
   /** Shows the mirror's choice of guest, or hides it with `null`. */
   setDressing(name: string | null, note = ''): void {
-    this.root.classList.toggle('dressing', name !== null);
-    if (name !== null) { this.dressName.textContent = name; this.dressNote.textContent = note; }
+    this.setChooser(name === null ? null : { label: 'At the mirror', name, note, confirm: 'Wear', leave: 'Step away' });
+  }
+
+  /**
+   * Shows a chooser at the bottom of the screen, or hides it with `null`.
+   * `confirm` labels the interact key; `leave`, if given, labels the back key.
+   */
+  setChooser(c: { label: string; name: string; note?: string; confirm: string; leave?: string } | null): void {
+    this.root.classList.toggle('dressing', c !== null);
+    if (!c) return;
+    this.dressLabel.textContent = c.label;
+    this.dressName.textContent = c.name;
+    this.dressNote.textContent = c.note ?? '';
+    this.dressConfirm.textContent = c.confirm;
+    this.dressLeave.textContent = c.leave ?? '';
+    this.dressBack.style.display = c.leave ? '' : 'none';
   }
 
   setMic(on: boolean): void {
