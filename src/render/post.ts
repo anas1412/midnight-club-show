@@ -1,4 +1,4 @@
-import { CustomBlending, HalfFloatType, OneFactor, ShaderMaterial, ZeroFactor, Vector2, WebGLRenderTarget, type Camera, type Object3D, type Scene, type WebGLRenderer } from 'three';
+import { CustomBlending, HalfFloatType, Mesh, OneFactor, PlaneGeometry, Scene as Stage, ShaderMaterial, ZeroFactor, Vector2, WebGLRenderTarget, type Camera, type Material, type Object3D, type Scene, type WebGLRenderer } from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -101,6 +101,7 @@ class SmoothScenePass extends Pass {
 export class Post {
   readonly composer: EffectComposer;
   private bloom?: UnrealBloomPass;
+  private ao?: RoomAO;
   private grade: ShaderPass;
 
   constructor(renderer: WebGLRenderer, scene: Scene, camera: Camera, quality: Quality, timer?: GpuTimer) {
@@ -119,6 +120,7 @@ export class Post {
       ao.updateGtaoMaterial({ radius: 0.42, distanceExponent: 1.6, thickness: 1.2, scale: 1.25, samples: 8 });
       ao.blendIntensity = 1.0;
       add(ao, 'occlusion');
+      this.ao = ao;
     }
     if (quality.bloom) {
       this.bloom = new UnrealBloomPass(new Vector2(size.x, size.y), 0.32, 0.7, 1.0);
@@ -154,6 +156,38 @@ export class Post {
   dispose(): void {
     for (const pass of this.composer.passes) pass.dispose();
     this.composer.dispose();
+  }
+
+  /**
+   * The chain's own full-screen materials, each on a quad, for building their shaders in the
+   * background: they belong to no scene, so compiling the scene never reaches them. Each pass
+   * draws its quad on its own, with no lights, so the stages have none. The last pass draws to
+   * the screen and the rest into buffers, which want different shaders. `override` is what the
+   * occlusion pass draws the whole scene in, for its normals.
+   */
+  stages(): { toBuffers: Stage; toScreen: Stage; override?: Material } {
+    const seen = new Set<Material>();
+    const find = (value: unknown, depth: number): void => {
+      if (!value || typeof value !== 'object' || depth > 2) return;
+      if ((value as Material).isMaterial) { if ((value as ShaderMaterial).isShaderMaterial) seen.add(value as Material); return; }
+      if (Array.isArray(value)) { for (const v of value) find(v, depth + 1); return; }
+      // Passes keep their materials as fields, and full-screen quads hold theirs on the quad.
+      if (value instanceof FullScreenQuad) { find(value.material, depth + 1); return; }
+    };
+    const toBuffers = new Stage(), toScreen = new Stage();
+    // Like the passes' own quads: positions and texture coordinates only, or the shaders differ.
+    const plane = new PlaneGeometry(2, 2).deleteAttribute('normal');
+    const passes = this.composer.passes;
+    passes.forEach((pass, i) => {
+      seen.clear();
+      for (const value of Object.values(pass)) find(value, 0);
+      for (const material of seen) {
+        const quad = new Mesh(plane, material);
+        quad.frustumCulled = false;
+        (i === passes.length - 1 ? toScreen : toBuffers).add(quad);
+      }
+    });
+    return { toBuffers, toScreen, override: this.ao?.normalMaterial };
   }
 
   /** Glow belongs to the room's lamps, not to a film being watched full-window. */

@@ -1,4 +1,4 @@
-import { CatmullRomCurve3, Color, PerspectiveCamera, Quaternion, Scene, Vector3, type Object3D } from 'three';
+import { CatmullRomCurve3, Color, PerspectiveCamera, Quaternion, Scene, Vector3, type Mesh, type Object3D, type Texture } from 'three';
 import { CAST } from './characters/cast';
 import { Character } from './characters/character';
 import { Builder } from './core/builder';
@@ -61,7 +61,8 @@ const progress = (done: number, what: string): void => {
   if (text) text.textContent = what;
 };
 /** How long loading took, in milliseconds from the script starting: for the console's `game.loaded`. */
-const loaded = { street: 0, house: 0, lastShaders: 0, shown: 0 };
+const loaded: Record<string, number> = { street: 0, house: 0, lastShaders: 0, shown: 0 };
+const mark = (what: string): void => { loaded[what] = Math.round(performance.now() - started); };
 
 const renderer = createRenderer(canvas, quality);
 const scene = new Scene();
@@ -207,8 +208,40 @@ const prepareShaders = async (spill?: { visible: boolean }): Promise<void> => {
     return renderer.compileAsync(scene, camera);
   });
   if (spill) spill.visible = false;
+  // The post chain's own shaders, which no scene holds.
+  const { toBuffers, toScreen, override } = post.stages();
+  ready.push(renderer.compileAsync(toBuffers, camera));
+  // The occlusion pass draws every mesh again in one material of its own, which needs a shader
+  // for each kind of mesh (skinned, instanced, plain): copies sharing their geometry stand in.
+  if (override) {
+    const stand = new Scene();
+    scene.traverse((o) => {
+      if (!(o as Mesh).isMesh || o.userData.noAO) return;
+      const copy = (o as Mesh).clone(false);
+      copy.material = override;
+      stand.add(copy);
+    });
+    ready.push(renderer.compileAsync(stand, camera, scene));
+  }
+  renderer.setRenderTarget(null);
+  ready.push(renderer.compileAsync(toScreen, camera));
   renderer.setRenderTarget(was);
+  // While the driver builds those on its own threads, this one is free: the textures go up to the card now, not on the first frame.
+  uploadTextures();
   await Promise.all(ready);
+};
+/** Sends every texture in the scene to the graphics card that is not there yet. */
+const uploaded = new WeakSet<Texture>();
+const uploadTextures = (): void => {
+  scene.traverse((o) => {
+    const m = (o as Mesh).material;
+    if (!m) return;
+    for (const material of Array.isArray(m) ? m : [m]) {
+      for (const value of Object.values(material)) {
+        if ((value as Texture | null)?.isTexture && !uploaded.has(value as Texture)) { uploaded.add(value as Texture); renderer.initTexture(value as Texture); }
+      }
+    }
+  });
 };
 
 // The street's shaders are built before its first picture, so the picture does not wait on them frame by frame.
@@ -227,10 +260,12 @@ progress(0.12, 'Unlocking the house');
 const nextFrame = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
 
 for (const { name, b } of await Promise.all(roomTextures)) mats.provide(name, b);
+mark('textures');
 progress(0.2, 'Sweeping the hall');
 await nextFrame();
 const hall = buildHall(mats, quality, lights.hall);
 scene.add(hall.group);
+mark('hall');
 progress(0.25, 'Dusting the cinema');
 await nextFrame();
 const room = buildRoom(mats, quality, lights);
@@ -241,6 +276,7 @@ const screen = showScreen(mats);
 screen.object.position.set(0, UP, -ROOM.halfDepth);
 scene.add(screen.object);
 scene.updateMatrixWorld();
+mark('room');
 progress(0.38, 'Waiting for the guests');
 
 /** The two floors: the hall, and the cinema over it. */
@@ -257,6 +293,8 @@ const OUTSIDE = { x: 0, z: FRONT + 0.6, yaw: Math.PI };
 const players: Player[] = [];
 for (let i = 0; i < guestCount; i++) {
   const built = await meshed[i];
+  if (i === 0) mark('firstGuestMesh');
+  if (i === guestCount - 1) mark('lastGuestMesh');
   await nextFrame();
   const guest = new Character(CAST[i](), mats, quality, built);
   guest.stepped = settings.stepped;
@@ -266,6 +304,7 @@ for (let i = 0; i < guestCount; i++) {
   progress(0.38 + 0.45 * ((i + 1) / guestCount), `${guest.name} has arrived`);
 }
 builder.close();
+mark('guests');
 for (const one of players) one.others = players.filter((p) => p !== one);
 // The guest last chosen at the mirror waits at the door; the first time, the first guest does.
 let player = players.find((p) => p.character.name === settings.guest) ?? players[0];

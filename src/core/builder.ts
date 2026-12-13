@@ -55,9 +55,9 @@ export class Builder {
     return this.run({ id: this.next++, kind: 'guest', index, cell }).then((r) => unpackCharacter((r as Extract<BuildResult, { kind: 'guest' }>).built));
   }
 
-  /** Lets the workers go once loading is done. */
+  /** Lets the workers go once loading is done; each stops when it has finished keeping what it built. */
   close(): void {
-    for (const w of this.workers) w.worker.terminate();
+    for (const w of this.workers) w.worker.postMessage('close');
     this.workers = [];
   }
 }
