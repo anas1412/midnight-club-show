@@ -1,4 +1,4 @@
-import { Color, DoubleSide, MeshPhysicalMaterial, SkinnedMesh, Vector3, type BufferGeometry, type Skeleton } from 'three';
+import { BackSide, Color, DoubleSide, FrontSide, MeshPhysicalMaterial, MeshStandardMaterial, SkinnedMesh, Vector3, type BufferGeometry, type Skeleton } from 'three';
 import type { Rig } from './rig';
 import type { GarmentSpec } from './spec';
 
@@ -38,6 +38,9 @@ float folds(vec3 p) {
     float s = dot(v, a);
     vec3 side = v - a * s;
     float r = length(side);
+    // Most of a garment is nowhere near a given joint: there the crease below is under a ten-thousandth of its depth.
+    // Leaving early skips its angle and waves, which are most of the cost of cloth.
+    if (abs(s) > 0.1 || r > 0.15) continue;
     // Folds run round the limb, wander as they go, and die away from the joint.
     float turn = atan(dot(side, cross(a, vec3(0.0, 0.0, 1.0))), side.z);
     float near = exp(-s * s / 0.0011) * (1.0 - smoothstep(0.07, 0.15, r));
@@ -60,8 +63,8 @@ float relief() {
 /** Tailored cloth: a soft sheen, a fine weave, and optional pinstripes that follow each limb. */
 function clothMaterial(spec: GarmentSpec, creases: Bend[], flex: { value: number[] }): MeshPhysicalMaterial {
   const color = new Color(spec.color);
-  // Both faces are drawn: a hem that hangs free shows its lining from below.
-  const m = new MeshPhysicalMaterial({ side: DoubleSide, color, roughness: 0.92, sheen: 0.7, sheenRoughness: 0.6, sheenColor: color.clone().lerp(new Color(0xffffff), 0.35) });
+  // Only the outside is drawn here; the inside is the lining, below. The shadow still comes from both faces.
+  const m = new MeshPhysicalMaterial({ side: FrontSide, shadowSide: DoubleSide, color, roughness: 0.92, sheen: 0.7, sheenRoughness: 0.6, sheenColor: color.clone().lerp(new Color(0xffffff), 0.35) });
   const stripe = new Color(spec.stripe ?? spec.color);
   m.onBeforeCompile = (s) => {
     s.uniforms.uStripe = { value: stripe };
@@ -107,11 +110,26 @@ function clothMaterial(spec: GarmentSpec, creases: Bend[], flex: { value: number
   return m;
 }
 
-export function garmentMesh(geometry: BufferGeometry, spec: GarmentSpec, skeleton: Skeleton, creases: Bend[], flex: { value: number[] }): SkinnedMesh {
-  const mesh = new SkinnedMesh(geometry, clothMaterial(spec, creases, flex));
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
-  mesh.bind(skeleton);
-  return mesh;
+/**
+ * The inside of a garment: a plain, darker cloth. It shows only where a hem hangs free or a cuff opens,
+ * so it is cheap to shade, and it is drawn after everything else: by then the outside of the cloth
+ * hides nearly all of it, and the hidden part is skipped before it is shaded.
+ */
+function liningMaterial(spec: GarmentSpec): MeshStandardMaterial {
+  return new MeshStandardMaterial({ side: BackSide, color: new Color(spec.color).multiplyScalar(0.55), roughness: 0.95 });
+}
+
+/** A garment, as its outside and its lining, both moving with `skeleton`. */
+export function garmentMeshes(geometry: BufferGeometry, spec: GarmentSpec, skeleton: Skeleton, creases: Bend[], flex: { value: number[] }): SkinnedMesh[] {
+  const outside = new SkinnedMesh(geometry, clothMaterial(spec, creases, flex));
+  outside.castShadow = true;
+  const lining = new SkinnedMesh(geometry, liningMaterial(spec));
+  lining.castShadow = false;
+  lining.renderOrder = 1;
+  for (const mesh of [outside, lining]) {
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    mesh.bind(skeleton);
+  }
+  return [outside, lining];
 }

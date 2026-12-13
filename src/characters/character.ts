@@ -4,7 +4,7 @@ import type { Quality } from '../render/quality';
 import { Animator, type Motion } from './animator';
 import { damp } from '../core/math';
 import { buildCharacter } from './body';
-import { bends, garmentMesh, type Bend } from './clothes';
+import { bends, garmentMeshes, type Bend } from './clothes';
 import { buildFace } from './face';
 import { furMeshes, type Coat } from './fur';
 import { mergeRigid } from './merge';
@@ -50,10 +50,10 @@ export class Character {
     this.coat = coat;
     this.creases = bends(this.rig);
     this.flex = { value: this.creases.map(() => 0) };
-    built.garments.forEach((geo, i) => this.group.add(garmentMesh(geo, spec.garments[i], this.rig.skeleton, this.creases, this.flex)));
-    // Collars and lapels ride on the neck and chest.
+    built.garments.forEach((geo, i) => this.group.add(...garmentMeshes(geo, spec.garments[i], this.rig.skeleton, this.creases, this.flex)));
+    // Collars and lapels ride on the chest. A lapel is a shade darker, as cloth turned back on itself.
     for (const t of built.trims) {
-      const rest = this.rig.rest(t.bone), color = new Color(spec.garments[t.garment].color).multiplyScalar(t.bone === 'neck' ? 1 : 0.86);
+      const rest = this.rig.rest(t.bone), color = new Color(spec.garments[t.garment].color).multiplyScalar(t.collar ? 1 : 0.86);
       const cloth = new MeshStandardMaterial({ color, roughness: 0.85, side: DoubleSide });
       for (const flip of t.mirror ? [1, -1] : [1]) {
         const piece = new Mesh(t.geometry, cloth);

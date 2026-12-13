@@ -37,40 +37,72 @@ export function frontOf(f: Field, x: number, y: number): number {
   return 0;
 }
 
-/** The neck opening of a garment: its top edge, and the oval of the neck just under it. */
-export interface NeckLine { y: number; z: number; rx: number; rz: number }
+/** The neck opening of a garment: the height of its top edge, and the depth of the neck it goes round. */
+export interface NeckLine { y: number; z: number }
 
 /** Finds where a garment ends round the neck. `z` is the neck's own depth; the search runs from `from` down to `to`. */
 export function neckLine(f: Field, z: number, from: number, to: number, cap: number): NeckLine | null {
-  const out = (y: number, zz: number, dx: number, dz: number): number => {
-    let r = 0;
-    while (r < 0.2 && fieldAt(f, dx * (r + 0.003), y, zz + dz * (r + 0.003)) <= 0) r += 0.003;
-    return r;
-  };
   for (let y = from; y > to; y -= 0.004) {
     if (fieldAt(f, 0, y, z) > 0) continue;
     // Never higher than `cap`: a collar tucked up under the chin would not be seen.
-    y = Math.min(y, cap);
-    const at = y - 0.018, front = out(at, z, 0, 1), back = out(at, z, 0, -1), cz = z + (front - back) / 2;
-    return { y, z: cz, rx: out(at, cz, 1, 0), rz: (front + back) / 2 };
+    return { y: Math.min(y, cap), z };
   }
   return null;
 }
 
+/** How far out from (0, y, z) the solid `f` reaches, in the direction (dx, dz). */
+function reach(f: Field, y: number, z: number, dx: number, dz: number, limit = 0.25): number {
+  let r = 0;
+  while (r < limit && fieldAt(f, dx * (r + 0.002), y, z + dz * (r + 0.002)) <= 0) r += 0.002;
+  return r;
+}
+
+/** The height of the top of the solid `f` at (x, z), searching down from `top` to `bottom`; `bottom` if there is none. */
+function surfaceUnder(f: Field, x: number, z: number, top: number, bottom: number): number {
+  for (let y = top; y > bottom; y -= 0.0015) if (fieldAt(f, x, y, z) <= 0) return y;
+  return bottom;
+}
+
 /**
- * A turned-down collar: it stands at the neck, rolls over and falls to two
- * points either side of a gap at the throat. Built round the origin, to be
- * placed at the neck line.
+ * A turned-down collar: it stands round the neck, rolls over and falls to two
+ * points either side of a gap at the throat. It is cut by measuring, all the way
+ * round: the stand hugs the neck of `body`, and the fall is laid on the surface of
+ * the garment `f` below it, so it rests on the shoulders and chest whatever their
+ * shape instead of standing off them. Where one of the garments worn `over` it
+ * covers the fall, the fall is tucked in against the stand, as a shirt collar is
+ * under a jacket: the jacket moves with the arms and the collar does not, so a
+ * collar laid out under it would cut through it. Built round the origin, to be placed at the neck line.
  */
-export function collar(n: NeckLine): BufferGeometry {
-  const gap = 0.42, steps = 40, fall = 0.026 + n.rx * 0.2, rows: number[][][] = [];
+export function collar(f: Field, body: Field, n: NeckLine, over: Field[] = []): BufferGeometry {
+  // Within this of an outer garment's surface, or inside it, counts as covered.
+  const covered = (x: number, y: number, z: number): boolean => over.some((o) => fieldAt(o, x, y, z) < 0.012);
+  const gap = 0.42, steps = 40, rows: number[][][] = [];
   for (let i = 0; i <= steps; i++) {
     const a = gap + ((Math.PI * 2 - gap * 2) * i) / steps;
     // 1 at the two points by the throat, 0 round the back.
     const point = Math.max(0, 1 - Math.min(a - gap, Math.PI * 2 - gap - a) / 0.8);
-    const sx = Math.sin(a), cz = Math.cos(a);
-    const ring = (grow: number, y: number): number[] => [sx * (n.rx + grow), y, cz * (n.rz + grow)];
-    rows.push([ring(0.002, -0.014), ring(0.008, 0.006), ring(0.016 + 0.004 * point, 0.002), ring(0.024 + 0.014 * point, -fall * (0.75 + 0.75 * point))]);
+    const dx = Math.sin(a), dz = Math.cos(a);
+    // The stand sits on the garment's neckband, but never further from the neck than a band would:
+    // lower down the garment widens into the shoulders, which is no part of a collar.
+    const neck = reach(body, n.y - 0.01, n.z, dx, dz);
+    const band = Math.min(Math.max(reach(f, n.y - 0.012, n.z, dx, dz), neck + 0.004), neck + 0.022);
+    const at = (r: number, y: number): number[] => [dx * r, y, dz * r];
+    const row = [at(band - 0.002, -0.014), at(band + 0.002, 0.008), at(band + 0.009, 0.005)];
+    // The fall: each step out is laid just above the garment there, and never climbs back up.
+    const width = 0.022 + 0.014 * point;
+    let y = 0.002;
+    for (const t of [0.4, 0.75, 1]) {
+      const r = band + 0.009 + width * t;
+      const surface = surfaceUnder(f, dx * r, n.z + dz * r, n.y + 0.01, n.y - 0.07) - n.y;
+      y = Math.min(y - 0.002, surface + 0.003);
+      if (covered(dx * r, n.y + y, n.z + dz * r)) {
+        // Tucked: the rest of the fall turns down close against the stand.
+        for (let k = row.length; k < 6; k++) { y -= 0.006; row.push(at(band + 0.004, y)); }
+        break;
+      }
+      row.push(at(r, y));
+    }
+    rows.push(row);
   }
   return strip(rows);
 }

@@ -31,6 +31,7 @@ export interface CharacterSpec {
   name: string;
   bones: BoneSpec[];
   body: Prim[];
+  /** Worn from the inside out: each garment goes on over the ones before it. */
   garments: GarmentSpec[];
   /** Regions where fur is pressed flat, such as under a hat. Negative inside. */
   furMask?: (x: number, y: number, z: number) => number;

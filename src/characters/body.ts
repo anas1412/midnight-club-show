@@ -12,7 +12,7 @@ export interface BuiltCharacter {
   fur: BufferGeometry;
   garments: BufferGeometry[];
   /** Collars and lapels, in the rest pose, each for the garment it belongs to. `mirror` wants a second copy flipped left to right. */
-  trims: { garment: number; bone: string; geometry: BufferGeometry; at: V3; mirror: boolean }[];
+  trims: { garment: number; bone: string; geometry: BufferGeometry; at: V3; mirror: boolean; collar: boolean }[];
   /** Where each button sits and which way it faces, in the rest pose. */
   buttons: { garment: number; at: [number, number, number]; out: [number, number, number] }[];
 }
@@ -200,10 +200,11 @@ export function buildCharacter(spec: CharacterSpec, rig: Rig, cell: number): Bui
     if (!garment.collar && !garment.lapels) return;
     const line: NeckLine | null = neckLine(garmentFields[gi], neckAt.z, headAt.y + 0.08, chestAt.y, neckAt.y + 0.035);
     if (!line) return;
-    if (garment.collar) trims.push({ garment: gi, bone: 'neck', geometry: collar(line), at: [0, line.y, line.z], mirror: false });
+    // The collar rides on the chest, like the shirt it is sewn to: the neck turns inside it when the head looks round.
+    if (garment.collar) trims.push({ garment: gi, bone: 'chest', collar: true, geometry: collar(garmentFields[gi], bodyField, line, garmentFields.filter((_, k) => k > gi)), at: [0, line.y, line.z], mirror: false });
     if (garment.lapels && closes[gi]) {
       const geometry = lapel(garmentFields[gi], closes[gi] - 0.01, line.y);
-      if (geometry) trims.push({ garment: gi, bone: 'chest', geometry, at: [0, 0, 0], mirror: true });
+      if (geometry) trims.push({ garment: gi, bone: 'chest', collar: false, geometry, at: [0, 0, 0], mirror: true });
     }
   });
 
