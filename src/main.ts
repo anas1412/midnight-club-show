@@ -13,7 +13,6 @@ import { Player } from './player/controller';
 import { createMaterials } from './render/materials/library';
 import { Post } from './render/post';
 import { qualityFor } from './render/quality';
-import { Pacer } from './render/pacing';
 import { applyEnvironment, createRenderer, gpuName } from './render/renderer';
 import { SCREEN, showScreen } from './show/screen';
 import { ScreenShare } from './show/share';
@@ -322,15 +321,12 @@ theatre.className = 'theatre';
 document.body.insertBefore(theatre, document.body.querySelector('.hud'));
 const learnt = { look: 0, walk: 0, x: 0, z: 0 };
 let showOn = false, showLevel = 0, leanIn = false, lean = 0, fade = 0, readout = params.has('stats');
-// The picture is drawn at fewer pixels while the graphics card is falling behind, and sharpened again when it has room.
-const pacer = new Pacer();
+// The resolution only changes with the window: resizing rebuilds every render buffer, and doing it during play shows as a stutter.
 const resize = (): void => {
-  const ratio = quality.pixelRatio * pacer.scale;
-  renderer.setPixelRatio(ratio);
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  post.setSize(innerWidth, innerHeight, ratio);
+  post.setSize(innerWidth, innerHeight, quality.pixelRatio);
 };
 addEventListener('resize', resize);
 resize();
@@ -391,7 +387,6 @@ const leanFromQ = new Quaternion(), leanToQ = new Quaternion();
 const focus = new Vector3();
 const seatAt = new Vector3(), leanFrom = new Vector3(), leanAt = new Vector3(0, SCREEN.y, -ROOM.halfDepth);
 const frame = (dt: number, time: number): void => {
-  if (pacer.step(dt)) resize();
   fade = Math.min(1, fade + dt * 0.9);
   showLevel = lerp(showLevel, showOn ? 1 : 0, damp(2.2, dt));
   const house = 1 - showLevel * 0.985;
@@ -510,7 +505,7 @@ Object.assign(window, {
     state, players, get player() { return player; }, view, camera, renderer, room, guest, engine, settings, post, scene,
     setLayout: (l: Layout) => { settings.layout = l; saveSettings(settings); useLayout(l); },
     setShow: (on: boolean) => (showOn = on), share, screen, session, hud,
-    setLean: (on: boolean) => (leanIn = on), pacer,
+    setLean: (on: boolean) => (leanIn = on),
     enter: () => state.go('room'),
     /** Renders `n` frames back to back and returns the average milliseconds each took, GPU included. */
     bench: (n = 30) => {

@@ -1,6 +1,8 @@
-# Midnight Club Show
+# Midnight Movie Club
 
-A place to watch things together: an old house with a big screen, built with three.js. Working title.
+A place to watch things together: an old house with a big screen, built with three.js.
+
+Play it at https://midnight-movie-club.vercel.app.
 
 ## Run
 

@@ -7,7 +7,7 @@ const MISMATCH = 'This room is running a different version of the game. Everyone
 export const inviteLink = (code: string): string => `${location.origin}${location.pathname}?room=${code}`;
 
 /** Names on the broker are shared by everyone who uses it, so ours carry a prefix. */
-const PREFIX = 'midnight-club-show-';
+const PREFIX = 'midnight-movie-club-';
 /** Milliseconds without a word before a link is taken for dead. */
 const SILENCE = 10000;
 /** How long the next in line may take to reopen a room whose host left, and how long the rest wait for them. */

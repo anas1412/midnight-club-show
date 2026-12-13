@@ -18,12 +18,14 @@ export interface Settings {
   taught: boolean;
 }
 
-const KEY = 'midnight-club-show.settings.v1';
+const KEY = 'midnight-movie-club.settings.v1';
+/** Where settings were kept before the game was renamed; read once, so nobody loses theirs. */
+const OLD_KEY = 'midnight-club-show.settings.v1';
 const DEFAULTS: Settings = { quality: 'medium', layout: 'auto', music: true, volume: 0.7, muted: false, voices: {}, stepped: false, taught: false };
 
 export function loadSettings(): Settings {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY);
     if (!raw) return { ...DEFAULTS };
     return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Settings>) };
   } catch {

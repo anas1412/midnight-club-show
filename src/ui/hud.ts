@@ -71,7 +71,7 @@ export class Hud {
     this.root = el('div', 'hud', parent);
     this.title = el('div', 'title', this.root);
     el('div', 'title-kicker', this.title).textContent = 'Doors open at midnight';
-    el('h1', 'title-name', this.title).textContent = 'Midnight Club Show';
+    el('h1', 'title-name', this.title).textContent = 'Midnight Movie Club';
     this.menu = new Menu(this.title, actions);
 
     this.paused = el('div', 'paused', this.root);
