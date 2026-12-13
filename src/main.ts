@@ -13,6 +13,7 @@ import { Player } from './player/controller';
 import { createMaterials } from './render/materials/library';
 import { Post } from './render/post';
 import { qualityFor } from './render/quality';
+import { Pacer } from './render/pacing';
 import { applyEnvironment, createRenderer, gpuName } from './render/renderer';
 import { SCREEN, showScreen } from './show/screen';
 import { ScreenShare } from './show/share';
@@ -128,8 +129,8 @@ const stepInside = (): void => { hud.menu.say(''); state.go('room'); input.lock(
 const copyLink = (): void => {
   if (!session.code) return;
   void navigator.clipboard.writeText(inviteLink(session.code)).then(
-    () => (state.current === 'title' ? hud.menu.say('Invite link copied') : hud.setNet(`Room ${session.code} · invite link copied`)),
-    () => (state.current === 'title' ? hud.menu.say('Could not copy; select the link above') : hud.setNet(`Room ${session.code} · could not copy the link`)),
+    () => (state.current === 'title' ? hud.menu.say('Invite link copied') : hud.say('Invite link copied')),
+    () => (state.current === 'title' ? hud.menu.say('Could not copy; select the link above') : hud.say('Could not copy the link')),
   );
 };
 const hud = new Hud(document.body, input.bindings, {
@@ -170,7 +171,7 @@ const hud = new Hud(document.body, input.bindings, {
     if (share.active) share.stop();
     showOn = false; leanIn = false;
     if (session.online) session.close();
-    hud.setOnline(false); hud.setHost(false, false); hud.setNet('');
+    hud.setOnline(false); hud.setHost(false, false); hud.setRoom(null);
     voice.detachAll();
     taken.clear();
     for (const p of players) p.setPresent(false);
@@ -181,7 +182,7 @@ const hud = new Hud(document.body, input.bindings, {
     hud.menu.say('');
     home();
   },
-  back: () => { if (session.online) session.close(); hud.setOnline(false); hud.setHost(false, false); hud.setNet(''); taken.clear(); attend(); hud.menu.say(''); home(); },
+  back: () => { if (session.online) session.close(); hud.setOnline(false); hud.setHost(false, false); hud.setRoom(null); taken.clear(); attend(); hud.menu.say(''); home(); },
 }, (volume, muted) => {
   settings.volume = volume; settings.muted = muted;
   saveSettings(settings);
@@ -202,6 +203,7 @@ const armVoice = (): void => { voice.arm(); session.setVoice(voice.out); };
 const listPeople = (): void => hud.people.show(session.online && session.me >= 0 ? [...taken].sort((a, b) => a - b).map((i) => ({ i, name: players[i].character.name, host: i === session.hostIndex, you: players[i] === player, ...voiceOf(i) })) : [], session.isHost);
 const state = new StateMachine('title');
 hud.setState('title');
+hud.setTaught(settings.taught);
 
 // Keyboard layout: ask the browser, fall back to what the first keys reveal.
 let layoutKnown = false;
@@ -245,7 +247,7 @@ const session = new Session(players.length, {
     if (!share.own && share.active) share.stop();
     hud.setOnline(false);
     if (state.current === 'title') { input.unlock(); hud.menu.say(reason); home(); }
-    else hud.setNet(reason);
+    else hud.say(reason, true);
     hud.setHost(false, false);
     voice.detachAll();
     listPeople();
@@ -274,7 +276,7 @@ const session = new Session(players.length, {
   },
   voice: (i, stream) => { if (stream) voice.attach(i, stream, voiceOf(i)); else voice.detach(i); },
   chat: (by, text) => chat.add(players[by]?.character.name ?? 'Guest', text),
-  unshare: () => { if (share.own) share.stop(); hud.setNet('The host ended your screen share'); },
+  unshare: () => { if (share.own) share.stop(); hud.say('The host ended your screen share'); },
   // A new host carries on with the show as this browser last saw it.
   changed: () => { netLine(); listPeople(); session.setShow(showOn); },
   state: (s) => {
@@ -284,13 +286,13 @@ const session = new Session(players.length, {
     p.setSeat(s.seat >= 0 ? room.seats[s.seat] ?? null : null);
   },
   screen: (stream) => { if (stream) share.watch(stream); else if (!share.own) share.stop(); },
-  note: (text) => (text ? hud.setNet(text) : netLine()),
+  note: (text) => { hud.say(text, true); netLine(); },
 });
 /** The room's standing status: its code, how many are here, who hosts, who may share. */
 const netLine = (): void => {
-  if (!session.online || session.me < 0) { hud.setNet(''); return; }
-  const host = session.isHost ? 'you host' : `host: ${players[session.hostIndex]?.character.name ?? '?'}`;
-  hud.setNet(`Room ${session.code} · ${taken.size} here · ${host}${session.locked ? ' · only the host shares' : ''}`);
+  if (!session.online || session.me < 0) { hud.setRoom(null); return; }
+  const host = session.isHost ? 'you host' : `${players[session.hostIndex]?.character.name ?? 'someone'} hosts`;
+  hud.setRoom({ code: session.code, detail: `${taken.size} here · ${host}${session.locked ? ' · only the host shares' : ''}` });
   hud.setHost(session.isHost, session.locked);
 };
 const snapshot = (): GuestState => {
@@ -318,12 +320,17 @@ let wasBare = false;
 const theatre = document.createElement('div');
 theatre.className = 'theatre';
 document.body.insertBefore(theatre, document.body.querySelector('.hud'));
+const learnt = { look: 0, walk: 0, x: 0, z: 0 };
 let showOn = false, showLevel = 0, leanIn = false, lean = 0, fade = 0, readout = params.has('stats');
+// The picture is drawn at fewer pixels while the graphics card is falling behind, and sharpened again when it has room.
+const pacer = new Pacer();
 const resize = (): void => {
+  const ratio = quality.pixelRatio * pacer.scale;
+  renderer.setPixelRatio(ratio);
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  post.setSize(innerWidth, innerHeight, quality.pixelRatio);
+  post.setSize(innerWidth, innerHeight, ratio);
 };
 addEventListener('resize', resize);
 resize();
@@ -365,15 +372,15 @@ input.onAction((action) => {
   if (action === 'interact') { if (leanIn) return; if (atMirror()) startDressing(); else player.interact(); }
   else if (action === 'show') {
     // In a shared room the show is the host's to start and stop, and it starts and stops for everyone.
-    if (session.online && !session.isHost) hud.setNet('Only the host starts and stops the show');
+    if (session.online && !session.isHost) hud.say('Only the host starts and stops the show');
     else { showOn = !showOn; session.setShow(showOn); }
   }
   else if (action === 'share') {
     if (share.own && share.active) share.stop();
-    else if (!session.mayShare) hud.setNet('Only the host can share the screen in this room');
+    else if (!session.mayShare) hud.say('Only the host can share the screen in this room');
     else void share.start();
   } else if (action === 'lock') session.setLock(!session.locked);
-  else if (action === 'mic') { if (session.online) void voice.toggleMic().then((on) => { hud.setMic(on); if (!on && !voice.micOn) hud.setNet(voice.armed ? 'Microphone is off' : 'Join a room to use the microphone'); }); }
+  else if (action === 'mic') { if (session.online) void voice.toggleMic().then((on) => { hud.setMic(on); if (!on && !voice.micOn) hud.say(voice.armed ? 'Microphone is off' : 'Join a room to use the microphone'); }); }
   else if (action === 'chat') { if (session.online) chat.open(); }
   else if (action === 'music') { settings.music = !settings.music; saveSettings(settings); }
   else if (action === 'view') leanIn = !leanIn;
@@ -384,6 +391,7 @@ const leanFromQ = new Quaternion(), leanToQ = new Quaternion();
 const focus = new Vector3();
 const seatAt = new Vector3(), leanFrom = new Vector3(), leanAt = new Vector3(0, SCREEN.y, -ROOM.halfDepth);
 const frame = (dt: number, time: number): void => {
+  if (pacer.step(dt)) resize();
   fade = Math.min(1, fade + dt * 0.9);
   showLevel = lerp(showLevel, showOn ? 1 : 0, damp(2.2, dt));
   const house = 1 - showLevel * 0.985;
@@ -419,6 +427,13 @@ const frame = (dt: number, time: number): void => {
     const look = input.consumeLook();
     player.still = leanIn || dressing !== null;
     if (!leanIn) view.look(look.dx, look.dy, look.wheel);
+    // First steps are learnt by doing them: once the player has walked and looked about, the hints go for good.
+    if (!settings.taught) {
+      learnt.look += Math.abs(look.dx) + Math.abs(look.dy);
+      learnt.walk += Math.hypot(player.x - learnt.x, player.z - learnt.z);
+      learnt.x = player.x; learnt.z = player.z;
+      if (learnt.look > 600 && learnt.walk > 2.5) { settings.taught = true; saveSettings(settings); hud.setTaught(true); }
+    }
     player.update(dt);
     player.eyes(focus);
     // Whoever is speaking nods along as they talk, and lights up in the list of people.
@@ -469,6 +484,7 @@ const frame = (dt: number, time: number): void => {
   const idle = state.current === 'room' && !leanIn && !dressing;
   const seat = idle ? player.seatInReach() : null;
   hud.setSeated(player.seat !== null);
+  hud.setShow(showOn, share.own && share.active);
   hud.setWatching(lean > 0.5);
   if (idle && atMirror()) hud.setPrompt('Change guest', seatAt.set(MIRROR.x, 1.25, MIRROR.z - 0.15), camera);
   else if (seat) hud.setPrompt('Sit', seatAt.set(seat.x, seat.y + 0.55, seat.z), camera);
@@ -494,7 +510,7 @@ Object.assign(window, {
     state, players, get player() { return player; }, view, camera, renderer, room, guest, engine, settings, post, scene,
     setLayout: (l: Layout) => { settings.layout = l; saveSettings(settings); useLayout(l); },
     setShow: (on: boolean) => (showOn = on), share, screen, session, hud,
-    setLean: (on: boolean) => (leanIn = on),
+    setLean: (on: boolean) => (leanIn = on), pacer,
     enter: () => state.go('room'),
     /** Renders `n` frames back to back and returns the average milliseconds each took, GPU included. */
     bench: (n = 30) => {

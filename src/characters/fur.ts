@@ -1,25 +1,29 @@
-import { MeshLambertMaterial, SkinnedMesh, type BufferGeometry, type Skeleton } from 'three';
+import { InstancedBufferGeometry, MeshLambertMaterial, SkinnedMesh, type BufferGeometry, type Skeleton } from 'three';
 
 const VERTEX_HEAD = /* glsl */ `
 attribute float fur;
-uniform float uShell, uLength;
+uniform float uShells, uStride, uLength;
 varying vec3 vBind;
-varying float vFur;
+varying float vFur, vShell;
 `;
 const VERTEX_BODY = /* glsl */ `
 vBind = position;
 vFur = fur;
-transformed += normalize(objectNormal) * fur * uLength * uShell;
-transformed.y -= fur * uLength * uShell * uShell * 0.45;
+// Every layer of the coat is drawn in one go; which layer this is comes from its place in the batch.
+float shell = uShells > 0.0 ? (float(gl_InstanceID) * uStride + uStride) / uShells : 0.0;
+vShell = shell;
+transformed += normalize(objectNormal) * fur * uLength * shell;
+transformed.y -= fur * uLength * shell * shell * 0.45;
 `;
 const FRAGMENT_HEAD = /* glsl */ `
-uniform float uShell, uDensity, uScales;
+uniform float uDensity, uScales;
 varying vec3 vBind;
-varying float vFur;
+varying float vFur, vShell;
 float furHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 `;
 const FRAGMENT_BODY = /* glsl */ `
 float furAmount = smoothstep(0.0, 0.12, vFur);
+float uShell = vShell;
 if (uShell > 0.0) {
   if (vFur < 0.02) discard;
   vec3 q = vBind * uDensity;
@@ -48,38 +52,60 @@ if (uShell > 0.0) {
 }
 `;
 
-function furMaterial(shell: number, length: number, density: number, scales = 0): MeshLambertMaterial {
+function furMaterial(shells: number, stride: { value: number }, length: number, density: number, scales = 0): MeshLambertMaterial {
   // Fur is drawn many times over, so it uses the cheapest lit shading.
   const m = new MeshLambertMaterial({ vertexColors: true });
-  m.alphaToCoverage = shell > 0;
+  m.alphaToCoverage = shells > 0;
   m.onBeforeCompile = (s) => {
-    s.uniforms.uShell = { value: shell };
+    s.uniforms.uShells = { value: shells };
+    s.uniforms.uStride = stride;
     s.uniforms.uLength = { value: length };
     s.uniforms.uDensity = { value: density };
     s.uniforms.uScales = { value: scales };
     s.vertexShader = VERTEX_HEAD + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERTEX_BODY);
     s.fragmentShader = FRAGMENT_HEAD + s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + FRAGMENT_BODY);
   };
-  m.customProgramCacheKey = () => `fur:${shell > 0 ? 'shell' : 'skin'}`;
+  m.customProgramCacheKey = () => `fur:${shells > 0 ? 'shell' : 'skin'}`;
   return m;
+}
+
+/** A guest's coat: the skin, and all the layers of fur over it as one mesh. */
+export interface Coat {
+  meshes: SkinnedMesh[];
+  /** Draws every layer (`false`) or every other one (`true`): from across the room the coat looks the same at half the cost. */
+  thin(on: boolean): void;
 }
 
 /**
  * The skin and its coat. Fur is drawn as thin layers stacked outward from the
- * skin, each one showing only the strands tall enough to reach it.
+ * skin, each one showing only the strands tall enough to reach it. The layers
+ * are copies of one mesh drawn together, so a coat costs one draw, not one for each layer.
  */
-export function furMeshes(skin: BufferGeometry, fur: BufferGeometry, skeleton: Skeleton, shells: number, length: number, scales = 0): SkinnedMesh[] {
-  const out: SkinnedMesh[] = [];
-  const base = new SkinnedMesh(skin, furMaterial(0, length, 0, scales));
+export function furMeshes(skin: BufferGeometry, fur: BufferGeometry, skeleton: Skeleton, shells: number, length: number, scales = 0): Coat {
+  const none = { value: 1 };
+  const base = new SkinnedMesh(skin, furMaterial(0, none, length, 0, scales));
   base.castShadow = true;
   base.receiveShadow = true;
-  out.push(base);
-  for (let i = 1; i <= shells; i++) {
-    const mesh = new SkinnedMesh(fur, furMaterial(i / shells, length, 190));
+  const meshes = [base];
+  const stride = { value: 1 };
+  let layers: InstancedBufferGeometry | null = null;
+  if (shells > 0) {
+    layers = new InstancedBufferGeometry();
+    layers.index = fur.index;
+    for (const name of Object.keys(fur.attributes)) layers.setAttribute(name, fur.attributes[name]);
+    layers.instanceCount = shells;
+    const mesh = new SkinnedMesh(layers, furMaterial(shells, stride, length, 190));
     mesh.receiveShadow = true;
     mesh.userData.noAO = true;
-    out.push(mesh);
+    meshes.push(mesh);
   }
-  for (const mesh of out) { mesh.bind(skeleton); mesh.frustumCulled = false; }
-  return out;
+  for (const mesh of meshes) { mesh.bind(skeleton); mesh.frustumCulled = false; }
+  return {
+    meshes,
+    thin(on) {
+      if (!layers) return;
+      stride.value = on ? 2 : 1;
+      layers.instanceCount = on ? Math.floor(shells / 2) : shells;
+    },
+  };
 }

@@ -28,6 +28,8 @@ export interface Prim {
   side: -1 | 0 | 1;
   /** Direction of the limb it wraps, used to run cloth stripes along it. */
   axis: V3;
+  /** The two ends of a capsule: where a sleeve starts and where it stops. */
+  ends?: [V3, V3];
   dist(x: number, y: number, z: number): number;
   min: V3; max: V3;
 }
@@ -40,7 +42,7 @@ export function capsule(name: string, bone: string, a: V3, b: V3, ra: number, rb
   const len2 = Math.max(bx * bx + by * by + bz * bz, 1e-9), len = Math.sqrt(len2), r = Math.max(ra, rb);
   return {
     name, bone, paint: o.paint ?? false, k: o.k ?? 0.04, color: o.color ?? 0xffffff, fur: o.fur ?? 1,
-    side: sideOf((a[0] + b[0]) / 2), axis: [bx / len, by / len, bz / len],
+    side: sideOf((a[0] + b[0]) / 2), axis: [bx / len, by / len, bz / len], ends: [a, b],
     min: [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.min(a[2], b[2]) - r],
     max: [Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r, Math.max(a[2], b[2]) + r],
     dist(x, y, z) {

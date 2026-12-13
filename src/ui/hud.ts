@@ -14,14 +14,28 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?:
 const projected = new Vector3();
 
 /**
- * Everything drawn over the game: the title card, key prompts, the controls
- * strip and the test readout. Key labels follow the player's keyboard layout.
+ * Everything drawn over the game. Each corner of the room view has one job:
+ *   top left      where you are: the room, who is in it, who hosts
+ *   top centre    what just happened: short notices that fade
+ *   bottom left   talk: the chat
+ *   bottom right  what you can press: the key legend, grouped by purpose
+ *   bottom centre what to do now: first-steps hints, and the dressing mirror
+ * The middle, where the screen and the seats are, is kept clear. A prompt for
+ * the thing in front of you (a seat, the mirror) floats over that thing.
+ * Key labels follow the player's keyboard layout.
  */
 export class Hud {
   private root: HTMLElement;
   private title: HTMLElement;
   private paused: HTMLElement;
-  private strip: HTMLElement;
+  private legend: HTMLElement;
+  private section!: HTMLElement;
+  private hints: HTMLElement;
+  private sitItem: HTMLElement;
+  private showItem: HTMLElement;
+  private shareItem: HTMLElement;
+  private toast: HTMLElement;
+  private toastTimer = 0;
   private prompt: HTMLElement;
   private promptText: HTMLElement;
   private readout: HTMLElement;
@@ -37,6 +51,8 @@ export class Hud {
   private micItem: HTMLElement;
   readonly people: People;
   private net: HTMLElement;
+  private netCode!: HTMLElement;
+  private netDetail!: HTMLElement;
   private dress: HTMLElement;
   private dressName: HTMLElement;
   private dressNote: HTMLElement;
@@ -85,21 +101,35 @@ export class Hud {
     el('span', 'sound-what', sound).textContent = 'Film and music';
     this.people = new People(this.paused, onVoice, (i) => actions.giveHost(i));
 
-    this.strip = el('div', 'strip', this.root);
-    this.group('walk', 'Move', ['forward', 'left', 'back', 'right']);
-    const look = el('div', 'strip-item', this.strip);
+    // First steps: how to move and look. Shown until the player has done both, then never again.
+    this.hints = el('div', 'hints', this.root);
+    const move = el('div', 'legend-item', this.hints);
+    move.append(icon('walk'));
+    for (const a of ['forward', 'left', 'back', 'right'] as const) this.keycap(a, move);
+    el('span', 'legend-label', move).textContent = 'Move';
+    const look = el('div', 'legend-item', this.hints);
     look.append(icon('mouse'));
-    el('span', 'strip-label', look).textContent = 'Look, scroll to zoom';
-    this.sitLabel = this.group('armchair', 'Sit', ['interact']);
-    this.group('reel', 'Show', ['show']).parentElement!.classList.add('host-only');
-    this.group('share', 'Share screen', ['share']);
-    this.lockLabel = this.group('lock', 'Anyone shares', ['lock']);
-    this.lockItem = this.lockLabel.parentElement!;
-    this.group('eye', 'View', ['view']);
-    this.chatItem = this.group('chat', 'Chat', ['chat']).parentElement!;
-    this.micLabel = this.group('mic', 'Mic off', ['mic']);
+    el('span', 'legend-label', look).textContent = 'Look, scroll to zoom';
+
+    // The key legend, in the order of how often each group is reached for.
+    this.legend = el('div', 'legend', this.root);
+    this.group('You');
+    this.sitLabel = this.item('armchair', 'Stand', 'interact');
+    this.sitItem = this.sitLabel.parentElement!;
+    this.item('eye', 'Lean in', 'view');
+    this.group('Talk');
+    this.chatItem = this.item('chat', 'Chat', 'chat').parentElement!;
+    this.micLabel = this.item('mic', 'Mic off', 'mic');
     this.micItem = this.micLabel.parentElement!;
-    this.group('fullscreen', 'Fullscreen', ['fullscreen']);
+    this.group('The show');
+    this.showItem = this.item('reel', 'Show', 'show').parentElement!;
+    this.showItem.classList.add('host-only');
+    this.shareItem = this.item('share', 'Share screen', 'share').parentElement!;
+    this.lockLabel = this.item('lock', 'Anyone shares', 'lock');
+    this.lockItem = this.lockLabel.parentElement!;
+    this.group('Window');
+    this.item('fullscreen', 'Fullscreen', 'fullscreen');
+    this.item('pause', 'Pause, sound, people', 'pause');
 
     this.prompt = el('div', 'prompt', this.root);
     this.keycap('interact', this.prompt);
@@ -113,13 +143,18 @@ export class Hud {
     this.keycap('right', turn);
     const keys = el('div', 'dress-keys', this.dress);
     this.keycap('interact', keys);
-    el('span', 'strip-label', keys).textContent = 'Wear';
+    el('span', 'legend-label', keys).textContent = 'Wear';
     this.keycap('back', keys);
-    el('span', 'strip-label', keys).textContent = 'Step away';
+    el('span', 'legend-label', keys).textContent = 'Step away';
     this.dressNote = el('div', 'dress-note', this.dress);
     this.readout = el('pre', 'readout', this.root);
     this.net = el('div', 'net', this.root);
+    this.netCode = el('div', 'net-code', this.net);
+    this.netDetail = el('div', 'net-detail', this.net);
+    this.toast = el('div', 'toast', this.root);
+    this.toast.setAttribute('role', 'status');
     this.setLayout('qwerty');
+    this.setSeated(false);
     this.setOnline(false);
     this.setHost(false, false);
   }
@@ -130,19 +165,36 @@ export class Hud {
     return node;
   }
 
-  private group(name: IconName, label: string, actions: Action[]): HTMLElement {
-    const item = el('div', 'strip-item', this.strip);
-    item.append(icon(name));
-    for (const a of actions) this.keycap(a, item);
-    const text = el('span', 'strip-label', item);
+  /** Starts a group of the legend. A group with nothing showing in it takes no room. */
+  private group(title: string): void {
+    this.section = el('div', 'legend-group', this.legend);
+    this.section.setAttribute('aria-label', title);
+  }
+
+  /** One line of the legend: what it does, its icon, its key. Returns the label. */
+  private item(name: IconName, label: string, action: Action): HTMLElement {
+    const item = el('div', 'legend-item', this.section);
+    const text = el('span', 'legend-label', item);
     text.textContent = label;
+    item.append(icon(name));
+    this.keycap(action, item);
     return text;
   }
 
-  /** The sit key stands you up again once you are seated. */
+  /** Sitting down is offered by the prompt over the seat; once seated, the legend says how to get up. */
   setSeated(seated: boolean): void {
-    const text = seated ? 'Stand' : 'Sit';
-    if (this.sitLabel.textContent !== text) this.sitLabel.textContent = text;
+    this.sitItem.classList.toggle('off', !seated);
+  }
+
+  /** Hides the first-steps hints once the player has moved and looked around. */
+  setTaught(taught: boolean): void {
+    this.root.classList.toggle('taught', taught);
+  }
+
+  /** Lights the show's key while the show is running, and the share key while this player is sharing. */
+  setShow(running: boolean, sharing: boolean): void {
+    this.showItem.classList.toggle('lit', running);
+    this.shareItem.classList.toggle('lit', sharing);
   }
 
   /** Redraws every key label for a keyboard layout. */
@@ -174,7 +226,9 @@ export class Hud {
     projected.copy(at).project(camera);
     if (projected.z > 1) { this.prompt.classList.remove('on'); return; }
     this.promptText.textContent = text;
-    this.prompt.style.transform = `translate(${((projected.x + 1) / 2) * innerWidth}px, ${((1 - projected.y) / 2) * innerHeight}px) translate(-50%, -100%)`;
+    // Kept inside the clear middle of the view, away from the corners' furniture.
+    const x = Math.min(0.8, Math.max(0.2, (projected.x + 1) / 2)), y = Math.min(0.8, Math.max(0.18, (1 - projected.y) / 2));
+    this.prompt.style.transform = `translate(${x * innerWidth}px, ${y * innerHeight}px) translate(-50%, -100%)`;
     this.prompt.classList.add('on');
   }
 
@@ -191,7 +245,7 @@ export class Hud {
 
   /** The host alone sees the key that decides who may share a screen. */
   setHost(host: boolean, locked: boolean): void {
-    this.lockItem.style.display = host ? '' : 'none';
+    this.lockItem.classList.toggle('off', !host);
     this.root.classList.toggle('hosting', host);
     this.lockLabel.textContent = locked ? 'Host shares only' : 'Anyone shares';
   }
@@ -206,17 +260,27 @@ export class Hud {
     this.paused.classList.toggle('is-muted', muted);
   }
 
-  /** The room's status line: its code, who is here, what went wrong. Empty hides it. */
-  setNet(text: string): void {
-    this.net.textContent = text;
-    this.net.classList.toggle('on', text !== '');
+  /** Where you are: the room's code and who is in it. `null` hides it. */
+  setRoom(room: { code: string; detail: string } | null): void {
+    this.net.classList.toggle('on', room !== null);
+    if (!room) return;
+    if (this.netCode.textContent !== room.code) this.netCode.textContent = room.code;
+    if (this.netDetail.textContent !== room.detail) this.netDetail.textContent = room.detail;
+  }
+
+  /** What just happened, in a line that fades by itself. `stay` keeps it until the next one; '' clears it. */
+  say(text: string, stay = false): void {
+    clearTimeout(this.toastTimer);
+    if (text) this.toast.textContent = text;
+    this.toast.classList.toggle('on', text !== '');
+    if (text && !stay) this.toastTimer = window.setTimeout(() => this.toast.classList.remove('on'), 5000);
   }
 
   /** A shared room offers its invite link on the pause screen. */
   setOnline(online: boolean): void {
     this.inviteButton.style.display = online ? '' : 'none';
-    this.chatItem.style.display = online ? '' : 'none';
-    this.micItem.style.display = online ? '' : 'none';
+    this.chatItem.classList.toggle('off', !online);
+    this.micItem.classList.toggle('off', !online);
     this.root.classList.toggle('online', online);
   }
 

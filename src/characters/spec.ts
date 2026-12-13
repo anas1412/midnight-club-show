@@ -14,6 +14,10 @@ export interface GarmentSpec {
    * a jacket or a jumper falls from its widest point instead of clinging underneath it.
    */
   drape?: number;
+  /** A turned-down collar at the neck. */
+  collar?: boolean;
+  /** Lapels along the front opening. */
+  lapels?: boolean;
   /** Buttons down the front, spaced evenly from the bottom of the opening to the hem. */
   buttons?: { count: number; color: number };
   /** Colour of the pinstripe, if the cloth has one. */

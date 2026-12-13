@@ -14,10 +14,12 @@ export interface Settings {
   voices: Record<string, { volume: number; muted: boolean }>;
   /** Animate characters at 12 poses a second, like stop motion. */
   stepped: boolean;
+  /** The player has walked and looked around before, so the first-steps hints stay away. */
+  taught: boolean;
 }
 
 const KEY = 'midnight-club-show.settings.v1';
-const DEFAULTS: Settings = { quality: 'medium', layout: 'auto', music: true, volume: 0.7, muted: false, voices: {}, stepped: false };
+const DEFAULTS: Settings = { quality: 'medium', layout: 'auto', music: true, volume: 0.7, muted: false, voices: {}, stepped: false, taught: false };
 
 export function loadSettings(): Settings {
   try {

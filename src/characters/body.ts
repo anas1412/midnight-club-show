@@ -1,8 +1,9 @@
 import { BufferAttribute, BufferGeometry, Color } from 'three';
 import { meshField, type SurfaceMesh } from './mesher';
 import type { Rig } from './rig';
-import { fieldAt, hung, type Field, type Prim } from './sdf';
-import type { CharacterSpec } from './spec';
+import { fieldAt, hung, type Field, type Prim, type V3 } from './sdf';
+import type { CharacterSpec, GarmentSpec } from './spec';
+import { collar, frontOf, lapel, neckLine, type NeckLine } from './tailor';
 
 export interface BuiltCharacter {
   /** Skin without fur: everything not hidden under clothes. */
@@ -10,6 +11,8 @@ export interface BuiltCharacter {
   /** The furred part of the skin, drawn again for each fur shell. */
   fur: BufferGeometry;
   garments: BufferGeometry[];
+  /** Collars and lapels, in the rest pose, each for the garment it belongs to. `mirror` wants a second copy flipped left to right. */
+  trims: { garment: number; bone: string; geometry: BufferGeometry; at: V3; mirror: boolean }[];
   /** Where each button sits and which way it faces, in the rest pose. */
   buttons: { garment: number; at: [number, number, number]; out: [number, number, number] }[];
 }
@@ -63,6 +66,26 @@ function toGeometry(m: SurfaceMesh, indices: Uint32Array, body: Prim[], rig: Rig
   return g;
 }
 
+/**
+ * A garment's cuts, with its sleeves cut open at the cuff. A sleeve is made as a
+ * closed shape; left like that it ends in a rounded cap that swallows the wrist.
+ * Cut square across where it stops, it becomes a tube the hand comes out of.
+ */
+function cuffed(g: GarmentSpec): ((x: number, y: number, z: number) => number) | undefined {
+  const cuts: { at: V3; dir: V3 }[] = [];
+  for (const s of ['L', 'R']) {
+    // The piece furthest down the arm is the one that ends in the cuff.
+    const end = g.prims.find((p) => p.bone === `fore${s}` && p.ends) ?? g.prims.find((p) => p.bone === `arm${s}` && p.ends);
+    if (end?.ends) cuts.push({ at: end.ends[1], dir: end.axis });
+  }
+  if (!cuts.length) return g.carve;
+  return (x, y, z) => {
+    let d = g.carve ? g.carve(x, y, z) : 1;
+    for (const c of cuts) d = Math.min(d, (c.at[0] - x) * c.dir[0] + (c.at[1] - y) * c.dir[1] + (c.at[2] - z) * c.dir[2]);
+    return d;
+  };
+}
+
 /** Generates every mesh of a character from its description. */
 export function buildCharacter(spec: CharacterSpec, rig: Rig, cell: number): BuiltCharacter {
   const bodyField: Field = { prims: spec.body };
@@ -70,7 +93,7 @@ export function buildCharacter(spec: CharacterSpec, rig: Rig, cell: number): Bui
   // Sleeves are left alone; an arm is not upright, so nothing hangs along it.
   const garmentFields: Field[] = spec.garments.map((g) => ({
     prims: g.prims.map((p) => (/^shin/.test(p.bone) ? hung(p, 0.3) : g.drape && !LIMB.test(p.bone) ? hung(p, g.drape, 0.05) : p)),
-    carve: g.carve,
+    carve: cuffed(g),
   }));
   const clothAt = (x: number, y: number, z: number): number => {
     let d = 1e3;
@@ -131,7 +154,7 @@ export function buildCharacter(spec: CharacterSpec, rig: Rig, cell: number): Bui
     geo.setAttribute('limb', new BufferAttribute(axis, 3));
     // Where the tailor would sew: `x` crosses zero on the line where a sleeve or trouser leg
     // meets the body of the garment, and `y` is the distance from a cut edge, for the hem.
-    const sew = new Float32Array(n * 2);
+    const sew = new Float32Array(n * 2), cut = garmentFields[gi].carve;
     // Only the armhole is a seam worth showing; where a trouser leg meets the seat there is none.
     const onLimb = garment.prims.filter((p) => SLEEVE.test(p.bone)), onTrunk = garment.prims.filter((p) => !SLEEVE.test(p.bone));
     for (let i = 0; i < n; i++) {
@@ -140,7 +163,7 @@ export function buildCharacter(spec: CharacterSpec, rig: Rig, cell: number): Bui
       for (const p of onLimb) a = Math.min(a, p.dist(x, y, z));
       for (const p of onTrunk) b = Math.min(b, p.dist(x, y, z));
       sew[i * 2] = onLimb.length && onTrunk.length ? Math.max(-0.1, Math.min(0.1, a - b)) : 1;
-      sew[i * 2 + 1] = garment.carve ? Math.min(1, garment.carve(x, y, z)) : 1;
+      sew[i * 2 + 1] = cut ? Math.min(1, cut(x, y, z)) : 1;
     }
     geo.setAttribute('sew', new BufferAttribute(sew, 2));
     return geo;
@@ -148,19 +171,19 @@ export function buildCharacter(spec: CharacterSpec, rig: Rig, cell: number): Bui
 
   // Buttons go down the centre front: the closed part of the front is found on the garment
   // itself, from the hem up to the bottom of the opening, and the buttons are spread along it.
-  const buttons: BuiltCharacter['buttons'] = [];
+  const buttons: BuiltCharacter['buttons'] = [], closes: number[] = [];
   spec.garments.forEach((garment, gi) => {
-    if (!garment.buttons) return;
+    if (!garment.buttons && !garment.lapels) return;
     const f = garmentFields[gi];
-    const front = (y: number): number => {
-      for (let z = 0.5; z > 0.03; z -= 0.003) if (fieldAt(f, 0, y, z) <= 0) return z;
-      return 0;
-    };
-    let low = 0, high = 0;
+    const front = (y: number): number => frontOf(f, 0, y);
+    // The longest unbroken stretch of cloth on the centre line is the closed front.
+    let low = 0, high = 0, start = 0;
     for (let y = 0.3; y < 1.7; y += 0.005) {
-      if (front(y)) { if (!low) low = y; high = y; } else if (low) break;
+      if (front(y)) { start ||= y; if (y - start > high - low) { low = start; high = y; } } else start = 0;
     }
     if (!low) return;
+    closes[gi] = high;
+    if (!garment.buttons) return;
     const n = garment.buttons.count, from = high - 0.035, to = low + 0.04;
     for (let i = 0; i < n; i++) {
       const y = n === 1 ? from : from + ((to - from) * i) / (n - 1), z = front(y), e = 0.004;
@@ -170,5 +193,19 @@ export function buildCharacter(spec: CharacterSpec, rig: Rig, cell: number): Bui
     }
   });
 
-  return { skin, fur: furGeo, garments, buttons };
+  // Collars stand on the neck; lapels lie on the chest.
+  const trims: BuiltCharacter['trims'] = [];
+  const neckAt = rig.rest('neck'), headAt = rig.rest('head'), chestAt = rig.rest('chest');
+  spec.garments.forEach((garment, gi) => {
+    if (!garment.collar && !garment.lapels) return;
+    const line: NeckLine | null = neckLine(garmentFields[gi], neckAt.z, headAt.y + 0.08, chestAt.y, neckAt.y + 0.035);
+    if (!line) return;
+    if (garment.collar) trims.push({ garment: gi, bone: 'neck', geometry: collar(line), at: [0, line.y, line.z], mirror: false });
+    if (garment.lapels && closes[gi]) {
+      const geometry = lapel(garmentFields[gi], closes[gi] - 0.01, line.y);
+      if (geometry) trims.push({ garment: gi, bone: 'chest', geometry, at: [0, 0, 0], mirror: true });
+    }
+  });
+
+  return { skin, fur: furGeo, garments, buttons, trims };
 }

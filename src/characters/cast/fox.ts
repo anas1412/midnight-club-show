@@ -107,9 +107,9 @@ function garments(): GarmentSpec[] {
   };
   return [
     { name: 'trousers', prims: trousers, color: SUIT, stripe: PIN, carve: (_x, y) => Math.min(y - 0.105, 0.75 - y) },
-    { name: 'shirt', prims: shirt, color: SHIRT, carve: (_x, y) => y - 0.7 },
+    { name: 'shirt', collar: true, prims: shirt, color: SHIRT, carve: (_x, y) => y - 0.7 },
     {
-      name: 'jacket', buttons: { count: 2, color: 0x2a1c14 }, drape: 0.16, prims: jacket, color: SUIT, stripe: PIN,
+      name: 'jacket', lapels: true, buttons: { count: 2, color: 0xd8c8a0 }, drape: 0.16, prims: jacket, color: SUIT, stripe: PIN,
       // Open the front in a V down to the button, and cut the neck hole and hem.
       carve: (x, y, z) => Math.min(ell(x, y, z, [0, 1.02, 0.15], [0.06, 0.185, 0.1]), ell(x, y, z, [0, 1.13, 0.0], [0.1, 0.075, 0.1]), y - 0.635),
     },

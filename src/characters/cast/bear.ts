@@ -58,9 +58,9 @@ function garments(): GarmentSpec[] {
   ];
   return [
     { name: 'trousers', prims: trousers, color: TWEED, carve: (_x, y) => Math.min(y - 0.11, 0.82 - y) },
-    { name: 'shirt', prims: shirt, color: SHIRT, carve: (_x, y) => y - 0.76 },
+    { name: 'shirt', collar: true, prims: shirt, color: SHIRT, carve: (_x, y) => y - 0.76 },
     {
-      name: 'jacket', buttons: { count: 3, color: 0x3a2a1c }, drape: 0.2, prims: jacket, color: GREEN,
+      name: 'jacket', buttons: { count: 3, color: 0xc9a24a }, drape: 0.2, prims: jacket, color: GREEN,
       carve: (x, y, z) => Math.min(ball(x, y, z, [0, 1.12, 0.24], [0.08, 0.21, 0.15]), ball(x, y, z, [0, 1.27, 0], [0.14, 0.085, 0.14]), y - 0.67),
     },
   ];

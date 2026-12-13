@@ -6,6 +6,7 @@ import { contain } from '../src/show/share';
 import { loudnessAt, quadTransform } from '../src/show/tube';
 import { tidy } from '../src/ui/chat';
 import { usable } from '../src/net/relay';
+import { Pacer } from '../src/render/pacing';
 import { loudness } from '../src/net/voice';
 import { isMessage, pickFree, roomCode, successors, validCode } from '../src/net/protocol';
 import { FIXTURES, STANDING } from '../src/world/layout';
@@ -79,6 +80,40 @@ describe('chat and music', () => {
       const [px, py] = at(x, y);
       expect(px).toBeCloseTo(pts[k * 2], 3); expect(py).toBeCloseTo(pts[k * 2 + 1], 3);
     });
+  });
+});
+
+describe('pacing', () => {
+  /** Plays `seconds` of frames whose length depends on how many pixels are drawn. */
+  const run = (p: Pacer, frame: (scale: number) => number, seconds: number): void => {
+    for (let t = 0; t < seconds;) { const dt = frame(p.scale); p.step(dt); t += dt; }
+  };
+  it('draws fewer pixels when that makes late frames arrive on time', () => {
+    const p = new Pacer(0.6);
+    run(p, () => 1 / 60, 5);
+    expect(p.scale).toBe(1);
+    // A card that needs 25 ms for the full picture, and less in step with the pixels.
+    run(p, (s) => Math.max(1 / 60, 0.025 * s * s), 30);
+    expect(p.scale).toBeLessThan(0.9);
+    expect(0.025 * p.scale * p.scale).toBeLessThan(0.0195);
+  });
+  it('puts the sharp picture back when fewer pixels did not help', () => {
+    const p = new Pacer(0.6);
+    run(p, () => 1 / 30, 12);
+    expect(p.scale).toBe(1);
+  });
+  it('sharpens again once there is room, and ignores stalls', () => {
+    const p = new Pacer(0.6);
+    let slow = true;
+    const card = (s: number): number => (slow ? Math.max(1 / 60, 0.025 * s * s) : 1 / 60);
+    run(p, card, 20);
+    const low = p.scale;
+    expect(low).toBeLessThan(1);
+    for (let i = 0; i < 100; i++) p.step(0.3);
+    expect(p.scale).toBe(low);
+    slow = false;
+    run(p, card, 90);
+    expect(p.scale).toBe(1);
   });
 });
 

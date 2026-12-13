@@ -23,13 +23,26 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 .paused small { font: 400 .3em Georgia, serif; letter-spacing: .28em; text-transform: uppercase; color: var(--brass); }
 .hud[data-state='paused'] .paused { opacity: 1; }
 
-/* Controls strip: keycaps and icons along the bottom edge. */
-.strip { position: absolute; left: 50%; bottom: 2.6vh; transform: translateX(-50%); display: flex; gap: 2.2vw; opacity: 0; transition: opacity .5s; white-space: nowrap; filter: drop-shadow(0 2px 6px #000c); }
-.hud[data-state='room'] .strip { opacity: .92; }
-.hud.watching .strip { opacity: 0; }
-.strip-item { display: flex; align-items: center; gap: .35em; font-size: clamp(11px, .95vw, 15px); }
-.strip-item .icon { color: var(--brass); margin-right: .15em; }
-.strip-label { margin-left: .3em; letter-spacing: .12em; text-transform: uppercase; font-size: .86em; }
+/* The key legend: bottom right, one line for each thing you can press, in groups. */
+.legend { position: absolute; right: 2vw; bottom: 3vh; display: grid; gap: 1.1em; justify-items: end; opacity: 0; transition: opacity .5s; white-space: nowrap; filter: drop-shadow(0 2px 6px #000c); font-size: clamp(11px, .9vw, 14px); }
+.hud[data-state='room'] .legend { opacity: .9; }
+.hud.watching .legend { opacity: 0; }
+.legend-group { display: grid; gap: .5em; justify-items: end; }
+.legend-item.off, .legend-group:not(:has(.legend-item:not(.off))) { display: none; }
+.legend-item { display: flex; align-items: center; gap: .55em; }
+.legend-item .icon { color: var(--brass); transition: color .2s; }
+.legend-label { letter-spacing: .12em; text-transform: uppercase; font-size: .86em; transition: color .2s; }
+/* Something that is switched on is lit: the show running, your screen shared, your microphone open. */
+.legend-item.lit .icon, .legend-item.lit .legend-label { color: var(--amber); }
+.legend-item.live .icon, .legend-item.live .legend-label { color: #ff6a55; }
+/* A small window keeps the icons and keys and drops the words. */
+@media (max-width: 900px), (max-height: 520px) { .legend .legend-label { display: none; } }
+
+/* First steps: bottom centre, until they have been done once. */
+.hints { position: absolute; left: 50%; bottom: 3vh; transform: translateX(-50%); display: flex; gap: 2.2vw; opacity: 0; transition: opacity .8s; white-space: nowrap; filter: drop-shadow(0 2px 6px #000c); font-size: clamp(12px, 1vw, 16px); }
+.hints .legend-item { gap: .35em; }
+.hints .legend-label { margin-left: .3em; }
+.hud[data-state='room']:not(.taught):not(.watching):not(.dressing) .hints { opacity: .92; }
 
 /* A keycap: a pressed-brass key with a lit top face. */
 .key { box-sizing: border-box; display: inline-grid; place-items: center; min-width: 1.9em; height: 1.9em; padding: 0 .35em; border-radius: .34em;
@@ -45,13 +58,19 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 .prompt .key { animation: nudge 1.4s ease-in-out infinite; }
 @keyframes nudge { 50% { transform: translateY(-.14em); } }
 
-.readout { position: absolute; left: 12px; top: 10px; margin: 0; font: 12px/1.45 Consolas, monospace; color: #cfe8cf; background: #000a; padding: 6px 9px; display: none; }
+.readout { position: absolute; right: 12px; top: 10px; margin: 0; font: 12px/1.45 Consolas, monospace; color: #cfe8cf; background: #000a; padding: 6px 9px; display: none; }
 .readout.on { display: block; }
 
-/* Room status: code, head count, connection trouble. */
-.net { position: absolute; right: 2vw; top: 2.4vh; font-size: clamp(11px, .95vw, 15px); letter-spacing: .14em; text-transform: uppercase; color: var(--brass); opacity: 0; transition: opacity .4s; filter: drop-shadow(0 2px 6px #000c); }
+/* Where you are: top left, the room's code over who is in it. */
+.net { position: absolute; left: 2vw; top: 2.6vh; opacity: 0; transition: opacity .4s; filter: drop-shadow(0 2px 6px #000c); padding-left: .8em; border-left: 2px solid var(--brass); }
 .hud:not([data-state='title']) .net.on { opacity: .92; }
 .hud.watching:not([data-state='title']) .net.on { opacity: 0; }
+.net-code { font: 700 clamp(15px, 1.35vw, 22px)/1.1 Georgia, serif; letter-spacing: .3em; color: var(--paper); user-select: text; }
+.net-detail { margin-top: .3em; font-size: clamp(10px, .85vw, 13px); letter-spacing: .14em; text-transform: uppercase; color: var(--brass); }
+
+/* What just happened: top centre, gone after a few seconds. Shown even while leaning in to watch. */
+.toast { position: absolute; left: 50%; top: 2.6vh; transform: translate(-50%, -.6em); max-width: 60vw; padding: .5em 1.1em; border-radius: 2em; background: #120d0acc; border: 1px solid #c9a24b55; font: italic 400 clamp(12px, 1.05vw, 17px) Georgia, serif; color: var(--amber); text-align: center; opacity: 0; transition: opacity .35s, transform .35s; }
+.hud:not([data-state='title']) .toast.on { opacity: 1; transform: translate(-50%, 0); }
 
 /* Watching: the film itself over the whole window, in its own colours. */
 .theatre { position: fixed; inset: 0; z-index: 2; background: #000; display: none; pointer-events: none; }
@@ -91,7 +110,7 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 .sound-value { min-width: 4em; text-align: left; color: var(--paper); text-transform: uppercase; }
 
 /* Chat: recent lines in the corner, and a line to type in. */
-.chat { position: absolute; left: 2vw; bottom: 9vh; width: min(34em, 42vw); font-size: clamp(13px, 1.05vw, 17px); opacity: 0; transition: opacity .4s; }
+.chat { position: absolute; left: 2vw; bottom: 3vh; width: min(30em, 36vw); font-size: clamp(13px, 1.05vw, 17px); opacity: 0; transition: opacity .4s; }
 .hud.online[data-state='room'] .chat, .hud.online[data-state='paused'] .chat { opacity: 1; }
 .hud.watching .chat:not(.typing) { opacity: 0; }
 .chat-line { margin-top: .25em; text-shadow: 0 1px 6px #000, 0 0 2px #000; transition: opacity 1.5s; overflow-wrap: anywhere; }
@@ -113,7 +132,6 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 .people-row .sound-mute { font-size: 1em; }
 .people-give { font-size: 1em; letter-spacing: .16em; margin-left: .6em; color: var(--brass); }
 .people-give:hover, .people-give:focus-visible { letter-spacing: .16em; }
-.strip-item.live .icon { color: #ff6a55; }
 
 /* In a shared room only the host runs the show, so only the host is shown its key. */
 .hud.online:not(.hosting) .host-only { display: none; }
@@ -121,11 +139,11 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 /* At the dressing mirror. */
 .dress { position: absolute; left: 50%; bottom: 4%; transform: translateX(-50%); display: grid; justify-items: center; gap: .5em; font-size: clamp(14px, 1.3vw, 20px); opacity: 0; transition: opacity .2s; text-shadow: 0 2px 10px #000, 0 0 3px #000; }
 .hud.dressing[data-state='room'] .dress { opacity: 1; }
-.hud.dressing .strip, .hud.dressing .prompt { opacity: 0; }
+.hud.dressing .legend, .hud.dressing .prompt { opacity: 0; }
 .dress-label { font-style: italic; color: var(--amber); letter-spacing: .04em; }
 .dress-row { display: flex; align-items: center; gap: .9em; }
 .dress-name { font: 700 2.1em/1.1 Georgia, serif; min-width: 5.2em; text-align: center; }
 .dress-keys { display: flex; align-items: center; gap: .55em; margin-top: .2em; }
-.dress-keys .strip-label { margin-right: 1.1em; }
-.dress-keys .strip-label:last-child { margin-right: 0; }
+.dress-keys .legend-label { margin-right: 1.1em; }
+.dress-keys .legend-label:last-child { margin-right: 0; }
 .dress-note { min-height: 1.3em; font-style: italic; color: var(--amber); }
