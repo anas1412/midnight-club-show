@@ -6,7 +6,7 @@ import { toggleFullscreen } from './core/fullscreen';
 import { Input } from './core/input';
 import { detectLayout, type Layout } from './core/keyboard-layout';
 import { damp, lerp } from './core/math';
-import { loadSettings, saveSettings } from './core/settings';
+import { loadSettings, saveSettings, type QualityLevel } from './core/settings';
 import { StateMachine } from './core/state';
 import { FollowCamera } from './player/camera';
 import { Player } from './player/controller';
@@ -33,7 +33,9 @@ const settings = loadSettings();
 const params = new URLSearchParams(location.search);
 const asked = params.get('quality');
 if (asked === 'low' || asked === 'medium' || asked === 'high') settings.quality = asked;
-const quality = qualityFor(settings.quality);
+let quality = qualityFor(settings.quality);
+/** The quality the guests were built at: their fur and body detail only change when the page loads again. */
+const builtAt = quality;
 
 const renderer = createRenderer(canvas, quality);
 const scene = new Scene();
@@ -66,7 +68,7 @@ let player = players[0];
 player.takeControl();
 const guest = player.character;
 const gpu = new GpuTimer(renderer);
-const post = new Post(renderer, scene, camera, quality, gpu);
+let post = new Post(renderer, scene, camera, quality, gpu);
 // The home screen: play alone, host or join, then choose a guest.
 let mode: 'solo' | 'host' | 'join' = 'solo';
 const home = (): void => hud.menu.show({ step: 'home', invitedTo: validCode(roomParam) ? roomParam : '' });
@@ -196,7 +198,7 @@ const hud = new Hud(document.body, input.bindings, {
   settings.voices[players[i].character.name] = setting;
   saveSettings(settings);
   voice.set(i, setting);
-});
+}, (level) => setQuality(level));
 // Voice chat. Links carry silence until the microphone is switched on.
 const voice = new Voice();
 voice.onTrack = (track) => session.swapVoice(track);
@@ -595,13 +597,36 @@ const warmLights = (): void => {
   room.projector.run(0, 0);
   for (const o of skipped) o.frustumCulled = true;
 };
+
+/**
+ * Changes the picture quality on the spot: the resolution, edge smoothing, shadows
+ * in corners, shadow and mirror detail. The guests' fur and body detail were built
+ * at load, so a level that changes those says they come with the next load.
+ */
+const setQuality = (level: QualityLevel): void => {
+  settings.quality = level;
+  saveSettings(settings);
+  quality = qualityFor(level);
+  renderer.setPixelRatio(quality.pixelRatio);
+  renderer.setSize(innerWidth, innerHeight, false);
+  post.dispose();
+  post = new Post(renderer, scene, camera, quality, gpu);
+  post.setSize(innerWidth, innerHeight, quality.pixelRatio);
+  post.setGlow(!wasBare);
+  room.lamps.forEach((l) => l.setShadowSize(quality.shadowSize));
+  room.mirror.setPixels(quality.mirror);
+  // The new chain draws into different buffers, which want their own shaders: build them now, not when the show starts.
+  warmLights();
+  hud.setQuality(level, quality.furShells !== builtAt.furShells || quality.bodyCell !== builtAt.bodyCell);
+};
+hud.setQuality(settings.quality, false);
 warmLights();
 engine.start();
 
 // Handles for testing from the console.
 Object.assign(window, {
   game: {
-    state, players, get player() { return player; }, view, camera, renderer, room, guest, engine, settings, post, scene,
+    state, players, get player() { return player; }, view, camera, renderer, room, guest, engine, settings, get post() { return post; }, scene,
     setLayout: (l: Layout) => { settings.layout = l; saveSettings(settings); useLayout(l); },
     setShow: (on: boolean) => (showOn = on), share, screen, session, hud, tube,
     setLean: (on: boolean) => (leanIn = on),

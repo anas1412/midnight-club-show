@@ -8,6 +8,8 @@ export interface LampProp extends Prop {
   setLevel(level: number): void;
   /** The glow through the shade. Whoever dims the lamps also switches this out of the scene when it gives nothing. */
   readonly glow: PointLight;
+  /** Sets the size of the shadow map, in pixels a side. */
+  setShadowSize(pixels: number): void;
 }
 
 const AMBER = 0xffb868;
@@ -53,6 +55,13 @@ export function lamp(mats: Materials, shadowSize: number): LampProp {
   return {
     object: g,
     glow,
+    setShadowSize(pixels: number) {
+      if (pool.shadow.mapSize.x === pixels) return;
+      pool.shadow.mapSize.set(pixels, pixels);
+      // The renderer makes a new map of the new size the next time it draws the shadow.
+      pool.shadow.map?.dispose();
+      pool.shadow.map = null;
+    },
     boxes: [{ x: 0, z: 0, w: 0.4, d: 0.4, h: 1.75 }],
     seats: [],
     setLevel(level: number) {

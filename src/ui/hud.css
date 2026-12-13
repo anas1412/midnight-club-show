@@ -115,6 +115,14 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 .is-muted .sound-slider { opacity: .45; }
 .sound-value { min-width: 4em; text-align: left; color: var(--paper); text-transform: uppercase; }
 
+/* Picture quality: three choices under the sound, the chosen one filled. */
+.picture { margin-top: .9em; gap: .5em; }
+.picture .sound-what { min-width: 6.2em; }
+.picture-choice { font: inherit; letter-spacing: .12em; text-transform: uppercase; color: var(--brass); background: none; border: 1px solid #c9a24b66; border-radius: 2em; padding: .45em 1.1em; cursor: pointer; }
+.picture-choice:hover, .picture-choice:focus-visible { color: var(--amber); border-color: var(--amber); outline: none; }
+.picture-choice.on { color: #1a1208; background: var(--brass); border-color: var(--brass); }
+.picture-note { min-height: 1.4em; font: 400 .3em Georgia, serif; letter-spacing: .08em; color: var(--paper); opacity: .75; }
+
 /* Chat: recent lines in the corner, and a line to type in. */
 .chat { position: absolute; left: 2vw; bottom: 3vh; width: min(30em, 36vw); font-size: clamp(13px, 1.05vw, 17px); opacity: 0; transition: opacity .4s; }
 .hud.online[data-state='room'] .chat, .hud.online[data-state='paused'] .chat { opacity: 1; }

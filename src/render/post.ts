@@ -150,6 +150,12 @@ export class Post {
     this.grade.uniforms.aspect.value = width / height;
   }
 
+  /** Frees every buffer and shader the chain holds. */
+  dispose(): void {
+    for (const pass of this.composer.passes) pass.dispose();
+    this.composer.dispose();
+  }
+
   /** Glow belongs to the room's lamps, not to a film being watched full-window. */
   setGlow(on: boolean): void {
     if (this.bloom) this.bloom.enabled = on;

@@ -1,5 +1,6 @@
 import { Vector3, type Camera } from 'three';
 import type { Action, Bindings } from '../core/bindings';
+import type { QualityLevel } from '../core/settings';
 import { labelFor, type Layout } from '../core/keyboard-layout';
 import { icon, type IconName } from './icons';
 import { Menu, type MenuActions } from './menu';
@@ -68,13 +69,15 @@ export class Hud {
 
   readonly menu: Menu;
   private inviteButton: HTMLButtonElement;
+  private pictureChoices: HTMLButtonElement[] = [];
+  private pictureNote: HTMLElement;
 
   /** Where the chat mounts. */
   get element(): HTMLElement {
     return this.root;
   }
 
-  constructor(parent: HTMLElement, private bindings: Bindings, actions: MenuActions, onSound: (volume: number, muted: boolean) => void, onVoice: (i: number, volume: number, muted: boolean) => void) {
+  constructor(parent: HTMLElement, private bindings: Bindings, actions: MenuActions, onSound: (volume: number, muted: boolean) => void, onVoice: (i: number, volume: number, muted: boolean) => void, onQuality: (level: QualityLevel) => void) {
     this.root = el('div', 'hud', parent);
     this.title = el('div', 'title', this.root);
     el('div', 'title-kicker', this.title).textContent = 'Doors open at midnight';
@@ -106,6 +109,18 @@ export class Hud {
     this.slider.addEventListener('input', () => onSound(Number(this.slider.value) / 100, false));
     this.muteButton.addEventListener('click', () => onSound(Number(this.slider.value) / 100, !this.isMuted));
     el('span', 'sound-what', sound).textContent = 'Film and music';
+    // Picture quality is each person's own too: their machine, their choice.
+    const picture = el('div', 'sound picture', this.paused);
+    el('span', 'sound-what', picture).textContent = 'Picture';
+    for (const level of ['low', 'medium', 'high'] as const) {
+      const b = el('button', 'picture-choice', picture);
+      b.type = 'button';
+      b.textContent = level[0].toUpperCase() + level.slice(1);
+      b.dataset.level = level;
+      b.addEventListener('click', (e) => { e.stopPropagation(); onQuality(level); });
+      this.pictureChoices.push(b);
+    }
+    this.pictureNote = el('div', 'picture-note', this.paused);
     this.people = new People(this.paused, onVoice, (i) => actions.giveHost(i));
 
     // First steps: how to move and look. Shown until the player has done both, then never again.
@@ -261,6 +276,12 @@ export class Hud {
     this.dressConfirm.textContent = c.confirm;
     this.dressLeave.textContent = c.leave ?? '';
     this.dressBack.style.display = c.leave ? '' : 'none';
+  }
+
+  /** Marks the chosen picture quality; `later` says part of it comes with the next load. */
+  setQuality(level: QualityLevel, later: boolean): void {
+    for (const b of this.pictureChoices) b.classList.toggle('on', b.dataset.level === level);
+    this.pictureNote.textContent = later ? 'Fur and body detail change the next time the page loads' : '';
   }
 
   setMic(on: boolean): void {

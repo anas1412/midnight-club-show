@@ -8,6 +8,8 @@ export interface MirrorProp {
   object: Group;
   /** Redraws what the glass shows. Call once a frame, before the room is drawn. */
   refresh(renderer: WebGLRenderer, scene: Scene, camera: Camera): void;
+  /** Sets the height of the reflected picture, in pixels. */
+  setPixels(pixels: number): void;
 }
 
 /**
@@ -70,8 +72,9 @@ export function pierGlass(mats: Materials, pixels: number): MirrorProp {
   pane.absarc(0, spring, R, 0, Math.PI, false);
   pane.closePath();
   const height = spring + R - foot;
+  const widthFor = (tall: number): number => Math.round(tall * (R * 2) / height);
   const glass = new Reflector(new ShapeGeometry(pane, 28), {
-    textureWidth: Math.round(pixels * (R * 2) / height), textureHeight: pixels, color: 0x8f8a80, clipBias: 0.003, multisample: 0,
+    textureWidth: widthFor(pixels), textureHeight: pixels, color: 0x8f8a80, clipBias: 0.003, multisample: 0,
   });
   glass.position.z = 0.121;
   // The reflection is one more drawing of the whole room. Left to itself it would be redone
@@ -93,5 +96,6 @@ export function pierGlass(mats: Materials, pixels: number): MirrorProp {
       if (!frustum.intersectsObject(glass)) return;
       reflect.call(glass, renderer, scene, camera, glass.geometry, glass.material as never, null as never);
     },
+    setPixels(tall) { glass.getRenderTarget().setSize(widthFor(tall), tall); },
   };
 }
