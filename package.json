@@ -9,7 +9,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "deploy": "npm run build && node -e \"require('fs').cpSync('api','dist/api',{recursive:true})\" && vercel link --yes --project midnight-club-show --cwd dist && vercel deploy --prod --yes --cwd dist"
+    "deploy": "vercel deploy --prod --yes"
   },
   "dependencies": {
     "@phosphor-icons/core": "^2.1.1",
