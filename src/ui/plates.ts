@@ -58,6 +58,8 @@ const DENSITY = 1100;
 const AMBER = 0xffa64d;
 /** Where the middle of each of the book's pages is, either side of the spine, in the face's own units. */
 const PAGE = 0.34;
+/** The book's left margin, as a share of a line's width: where every line to sign starts. */
+const MARGIN = 0.13;
 const EDGE = new MeshStandardMaterial({ color: 0xb8923f, metalness: 0.9, roughness: 0.35, envMapIntensity: 3 });
 const PAPER_EDGE = new MeshStandardMaterial({ color: 0xd8ccb0, roughness: 0.95 });
 
@@ -153,15 +155,15 @@ function paintBare(p: Plate): void {
   const hand = look.font.includes('cursive');
   // Several lines share the height between them, with room between the lines.
   let size = spec.look === 'typeTile' ? H * 0.6 : lines.length > 1 ? H / (lines.length * 1.25) : H * (hand ? 0.56 : 0.5);
-  const room = W * 0.94;
+  // The book's lines to sign are written from one margin, as in a ledger, the same for every
+  // line whatever its height, with room in it for the tick; everything else is centred.
+  const left = spec.look.startsWith('ink') && !!spec.run;
+  const x = left ? W * MARGIN : W / 2;
+  const room = left ? W * (1 - MARGIN - 0.04) : W * 0.94;
   const fit = (): void => { g.font = look.font.replace('%', String(Math.round(size))); ctx.letterSpacing = `${Math.round(size * look.spacing)}px`; };
   fit();
   while (size > 10 && Math.max(...lines.map((l) => g.measureText(l).width)) > room) { size *= 0.92; fit(); }
-  // The book's lines are written from the left margin, as in a ledger; the card's are centred.
-  const left = spec.look.startsWith('ink') && spec.look !== 'inkTitle' && spec.look !== 'inkValue';
   g.textAlign = left ? 'left' : 'center'; g.textBaseline = 'middle';
-  // A line to choose leaves a margin, where the chosen one gets a tick.
-  const x = left ? (spec.run ? H * 0.75 : W * 0.03) : W / 2;
   const step = size * 1.2, first = H / 2 - ((lines.length - 1) * step) / 2;
   lines.forEach((line, i) => g.fillText(line, x, first + i * step));
   if (spec.run) {
@@ -170,13 +172,15 @@ function paintBare(p: Plate): void {
     g.globalAlpha = p.marked ? 0.95 : 0.55; g.lineWidth = Math.max(2, H * (p.marked ? 0.055 : 0.03));
     const y = H * 0.84;
     g.beginPath();
-    if (left) { g.moveTo(x, y); g.lineTo(W * 0.97, y); } else { g.moveTo(W / 2 - width / 2, y); g.lineTo(W / 2 + width / 2, y); }
+    if (left) { g.moveTo(x, y); g.lineTo(W * 0.96, y); } else { g.moveTo(W / 2 - width / 2, y); g.lineTo(W / 2 + width / 2, y); }
     g.stroke();
     g.globalAlpha = 1;
     if (p.marked && left) {
       // A pen tick in the margin.
       g.lineWidth = Math.max(3, H * 0.07); g.lineCap = 'round'; g.lineJoin = 'round';
-      g.beginPath(); g.moveTo(H * 0.12, H * 0.5); g.lineTo(H * 0.3, H * 0.7); g.lineTo(H * 0.6, H * 0.22); g.stroke();
+      // In the margin, ending just short of the words.
+      const t = Math.min(H * 0.5, W * MARGIN * 0.8), x0 = W * MARGIN - t * 1.15, y0 = H * 0.5;
+      g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0 + t * 0.35, y0 + t * 0.4); g.lineTo(x0 + t, y0 - t * 0.55); g.stroke();
     }
     if (p.marked && !left) {
       // On the card, a typed arrow either side of the chosen line.
@@ -324,6 +328,11 @@ export class Plates {
       rows.push({ specs: Array.from({ length: 6 }, (_, i) => part('tile', this.code[i] ?? '', undefined, 0.085, 0.11)) });
       rows.push(choose('Ring', go, 'main'), back('Hang up'));
       this.primary = go;
+    } else if (next.step === 'inside') {
+      const up = (): void => this.act.upstairs();
+      rows.push(title("You're in"), { specs: [part('value', next.code, undefined, 0.5)], left: true }, info('The others are upstairs, in the cinema.'));
+      rows.push(choose('Go upstairs', up, 'main'), back(this.style === 'card' ? 'Put it down' : 'Step away'));
+      this.primary = up;
     } else if (next.step === 'busy') {
       rows.push(title(next.text, true), back('Hang up'));
     } else if (next.step === 'pick') {
@@ -334,9 +343,10 @@ export class Plates {
       this.primary = go;
     } else {
       const go = (): void => this.act.copyLink();
-      rows.push(title('Your room is open'), { specs: [part('value', next.code, undefined, 0.5)], left: true }, info(next.link.replace(/^https?:\/\//, '')));
-      rows.push(choose('Copy invite link', go, 'main'), back());
-      this.primary = go;
+      const up = (): void => this.act.upstairs();
+      rows.push(title('Your room is open'), { specs: [part('value', next.code, undefined, 0.5)], left: true }, info('Friends ring this code from the telephone, or follow your invite link.'));
+      rows.push(choose('Go upstairs', up, 'main'), choose('Copy invite link', go), back());
+      this.primary = up;
     }
     // In the book, the left page holds what is read and the right page what is chosen; elsewhere all
     // of it is one column. Each column is centred across its page and up and down it.

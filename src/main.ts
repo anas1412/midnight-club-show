@@ -94,7 +94,7 @@ let post = new Post(renderer, scene, camera, quality, gpu);
 
 // What the hall's props and the pause screen do; filled in once the house is ready.
 const menuActions: MenuActions = {
-  host: () => {}, join: () => {}, turn: () => {}, confirm: () => {}, copyLink: () => {}, back: () => {}, leave: () => {}, giveHost: () => {},
+  host: () => {}, upstairs: () => {}, join: () => {}, turn: () => {}, confirm: () => {}, copyLink: () => {}, back: () => {}, leave: () => {}, giveHost: () => {},
 };
 
 // The resolution only changes with the window: resizing rebuilds every render buffer, and doing it during play shows as a stutter.
@@ -585,8 +585,9 @@ const atProp = (): PropName | null => {
 /** What a prop shows when the player steps up to it, given how things stand with the room. */
 const propStep = (name: PropName): MenuStep => {
   const invited = validCode(roomParam) ? roomParam : '';
-  if (name === 'book') return session.online && session.isHost ? { step: 'invite', code: session.code, link: inviteLink(session.code) } : session.online ? { step: 'rest', title: 'Guest book', hint: `You are in room ${session.code}` } : { step: 'host' };
-  return session.online ? { step: 'rest', title: 'Telephone', hint: `You are in room ${session.code}` } : { step: 'code', code: invited };
+  // In a room already: the host's book shows its code to share; otherwise either prop shows the way up.
+  if (session.online && session.me >= 0) return name === 'book' && session.isHost ? { step: 'invite', code: session.code } : { step: 'inside', code: session.code };
+  return name === 'book' ? { step: 'host' } : { step: 'code', code: invited };
 };
 const startUsing = (name: PropName): void => {
   using = name;
@@ -642,7 +643,7 @@ Object.assign(menuActions, {
     session.host(players.indexOf(player)).then(
       (code) => {
         hud.setOnline(true); netLine();
-        if (using === 'book') book.show({ step: 'invite', code, link: inviteLink(code) });
+        if (using === 'book') book.show({ step: 'invite', code });
         hud.say(`Room ${code} is open`);
       },
       () => { book.say('Could not open the room. Check the connection and try again.'); book.show({ step: 'host' }); },
@@ -671,6 +672,8 @@ Object.assign(menuActions, {
     session.pick(players.indexOf(player));
   },
   copyLink,
+  // Straight from the prop up the stairs: the guest walks to their foot and climbs.
+  upstairs: () => { stopUsing(); climb('up'); },
   giveHost: (i: number) => session.giveHost(i),
   leave: () => {
     // Out of the room and back to the street. In a shared room the others stay, and see you go;
@@ -758,11 +761,12 @@ const session = new Session(players.length, {
     hud.setOnline(true);
     // Through on the telephone: you are in the room, and they see you once you go up.
     if (calling) {
-      plates[calling].say('');
-      plates[calling].show(RESTING[calling]);
+      // The prop that rang stays in hand, now showing the way up to the room.
+      const was = calling;
       calling = null;
-      stopUsing();
-      hud.say(`You are in room ${session.code}. Go upstairs to join them.`);
+      plates[was].say('');
+      if (using === was) plates[was].show({ step: 'inside', code: session.code });
+      else { plates[was].show(RESTING[was]); hud.say(`You are in room ${session.code}. Go upstairs to join them.`); }
     }
   },
   closed: (reason) => {

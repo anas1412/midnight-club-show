@@ -9,6 +9,8 @@ export interface MenuActions {
   /** The guest is chosen: ask the room for them. */
   confirm(): void;
   copyLink(): void;
+  /** Leave the prop and climb the stairs to the cinema, where the room is. */
+  upstairs(): void;
   /** Step away from the prop, calling off whatever was under way there. */
   back(): void;
   /** Walk out of the house, back to the street. */
@@ -27,4 +29,6 @@ export type MenuStep =
   | { step: 'code'; code?: string }
   | { step: 'busy'; text: string }
   | { step: 'pick'; name: string; go: string }
-  | { step: 'invite'; code: string; link: string };
+  | { step: 'invite'; code: string }
+  /** In a room someone else opened: the way up to it. */
+  | { step: 'inside'; code: string };
