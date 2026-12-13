@@ -4,8 +4,32 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Midnight Movie Club</title>
+    <!-- The loading screen is styled here, not in the game's CSS, so it shows before any script arrives. -->
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; }
+      #loading { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: radial-gradient(ellipse at 50% 42%, #1a1208 0%, #070504 55%, #000 100%); color: #d9b46a; font-family: Georgia, 'Times New Roman', serif; transition: opacity 0.9s ease; cursor: default; user-select: none; }
+      #loading.gone { opacity: 0; pointer-events: none; }
+      #loading .card { display: grid; justify-items: center; gap: 14px; }
+      /* A lamp's flame, flickering: opacity and scale only, which the browser animates off the busy main thread. */
+      #loading .flame { width: 14px; height: 22px; border-radius: 50% 50% 45% 45% / 62% 62% 38% 38%; background: radial-gradient(circle at 50% 70%, #fff3c4 0%, #ffbf55 45%, #b8571a 80%, transparent 100%); box-shadow: 0 0 28px 10px rgba(255, 166, 77, 0.35); margin-bottom: 18px; animation: flicker 1.7s ease-in-out infinite; }
+      @keyframes flicker { 0%, 100% { opacity: 1; transform: scale(1, 1); } 30% { opacity: 0.85; transform: scale(0.94, 1.06); } 55% { opacity: 0.95; transform: scale(1.04, 0.95); } 80% { opacity: 0.8; transform: scale(0.97, 1.03); } }
+      #loading .name { font-size: clamp(22px, 4vw, 40px); font-weight: 700; letter-spacing: 0.22em; text-indent: 0.22em; }
+      #loading .sub { font-size: clamp(14px, 2vw, 20px); letter-spacing: 0.4em; text-indent: 0.4em; opacity: 0.8; }
+      #loading .bar { width: min(260px, 60vw); height: 2px; margin-top: 26px; background: rgba(217, 180, 106, 0.18); overflow: hidden; }
+      #loading .fill { height: 100%; background: #d9b46a; transform-origin: 0 50%; transform: scaleX(0.04); transition: transform 0.5s ease; }
+      #loading .what { font-style: italic; font-size: 14px; opacity: 0.6; min-height: 1.3em; }
+    </style>
   </head>
   <body>
+    <div id="loading">
+      <div class="card">
+        <div class="flame"></div>
+        <div class="name">MIDNIGHT</div>
+        <div class="sub">MOVIE CLUB</div>
+        <div class="bar"><div class="fill"></div></div>
+        <div class="what">Lighting the lamps</div>
+      </div>
+    </div>
     <canvas id="game" tabindex="0"></canvas>
     <script type="module" src="/src/main.ts"></script>
   </body>

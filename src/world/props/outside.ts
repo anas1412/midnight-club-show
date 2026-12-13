@@ -12,7 +12,7 @@ function seeded(seed: number): () => number {
 }
 
 /** The far layer: sky, stars, the moon in its haze, thin cloud. */
-function paintSky(): CanvasTexture {
+export function paintSky(): CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 1024; c.height = 512;
   const g = c.getContext('2d')!, r = seeded(7);

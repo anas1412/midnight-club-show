@@ -3,7 +3,7 @@ import type { Materials } from '../render/materials/library';
 import type { Quality } from '../render/quality';
 import { Animator, type Motion } from './animator';
 import { damp } from '../core/math';
-import { buildCharacter } from './body';
+import { buildCharacter, type BuiltCharacter } from './body';
 import { bends, garmentMeshes, type Bend } from './clothes';
 import { buildFace } from './face';
 import { furMeshes, type Coat } from './fur';
@@ -19,7 +19,7 @@ export class Character {
   readonly group = new Group();
   readonly rig: Rig;
   readonly name: string;
-  /** Milliseconds spent generating the meshes. */
+  /** Milliseconds spent building the guest on this thread (the meshing may have been done in a worker). */
   readonly buildTime: number;
   readonly triangles: number;
   /** How much floor the guest takes up: the radius others keep clear of. */
@@ -36,14 +36,15 @@ export class Character {
   /** How far each joint is bent, 0 to 1, for the creases in the cloth over it. */
   private flex: { value: number[] };
 
-  constructor(private spec: CharacterSpec, mats: Materials, quality: Quality) {
+  /** `built` is the body and clothes already meshed elsewhere (the loading worker); without it they are meshed here. */
+  constructor(private spec: CharacterSpec, mats: Materials, quality: Quality, built?: BuiltCharacter) {
     const start = performance.now();
     this.name = spec.name;
     this.rig = new Rig(spec.bones);
     this.group.add(this.rig.root);
     this.halfWidth = this.rig.rest('armL').x * 1.42;
     this.radius = Math.min(0.36, Math.max(0.2, this.halfWidth));
-    const built = buildCharacter(spec, this.rig, quality.bodyCell);
+    built ??= buildCharacter(spec, this.rig, quality.bodyCell);
     const shells = spec.furLength > 0 ? quality.furShells : 0;
     const coat = furMeshes(built.skin, built.fur, this.rig.skeleton, shells, spec.furLength, spec.scales);
     this.group.add(...coat.meshes);

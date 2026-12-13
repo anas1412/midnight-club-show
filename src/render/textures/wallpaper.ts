@@ -1,10 +1,10 @@
-import { bake, type PBRMaps } from './bake';
+import { bake, type Baked } from './bake';
 import { TileNoise } from './noise';
 
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
 
 /** Flocked damask wallpaper. One tile is 1 m square with two motif columns. */
-export function damask(size = 512): PBRMaps {
+export function damask(size = 512): Baked {
   const noise = new TileNoise(5);
   const base = [0.47, 0.30, 0.21], flock = [0.37, 0.2, 0.14], gilt = [0.78, 0.6, 0.3];
 
@@ -37,7 +37,7 @@ export function damask(size = 512): PBRMaps {
 }
 
 /** Aged ceiling and wall plaster. One tile is 2 m. */
-export function plaster(size = 256): PBRMaps {
+export function plaster(size = 256): Baked {
   const noise = new TileNoise(77);
   return bake(size, (u, v, t) => {
     const bump = noise.fbm(u, v, 24, 24, 4);

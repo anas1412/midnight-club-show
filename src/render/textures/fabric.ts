@@ -1,11 +1,11 @@
-import { bake, type PBRMaps } from './bake';
+import { bake, type Baked } from './bake';
 import { TileNoise } from './noise';
 
 /**
  * Woven or napped cloth. Near-white so the material's colour tints it.
  * `nap` 0 gives a visible weave; 1 gives a soft pile like velvet or felt.
  */
-export function cloth(nap: number, seed: number, size = 256): PBRMaps {
+export function cloth(nap: number, seed: number, size = 256): Baked {
   const noise = new TileNoise(seed);
   const threads = 48;
   return bake(size, (u, v, t) => {
@@ -22,7 +22,7 @@ export function cloth(nap: number, seed: number, size = 256): PBRMaps {
 }
 
 /** Woven straw for the boater: tight diagonal plait. */
-export function straw(size = 256): PBRMaps {
+export function straw(size = 256): Baked {
   const noise = new TileNoise(41);
   return bake(size, (u, v, t) => {
     const a = 0.5 + 0.5 * Math.sin((u + v) * 40 * Math.PI * 2);

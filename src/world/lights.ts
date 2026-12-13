@@ -1,0 +1,40 @@
+import { DirectionalLight, HemisphereLight, PointLight, type Object3D, type SpotLight } from 'three';
+import { LAYOUT } from './layout';
+import { lampLight } from './props/lamp';
+
+/**
+ * Every light the house will ever have, made before anything else and kept in the scene
+ * throughout, dimmed to nothing where it is not wanted. Each surface's shader is built for one
+ * count of lights; a light arriving later, or one switched off by hiding it, would have every
+ * surface's shader built again mid-game, which is a stutter. (The screen's spill is the one
+ * light that comes and goes, and its two states are built in advance.)
+ */
+export interface HouseLights {
+  /** Soft light from all round: warm lamplight indoors, cool moonlight out. */
+  fill: HemisphereLight;
+  /** The floor lamps' pools of light, in the order lampA, lampB of the layout. The lamps are built round them later. */
+  lamps: SpotLight[];
+  /** The lamp in the porch over the front door. */
+  porch: PointLight;
+  /** The moon over the street. */
+  moon: DirectionalLight;
+}
+
+export function houseLights(scene: Object3D, shadowSize: number): HouseLights {
+  const fill = new HemisphereLight(0xffe2bd, 0x3a261a, 0.8);
+  const lamps = ['lampA', 'lampB'].map((name) => {
+    const at = LAYOUT.find((p) => p.prop === name)!;
+    const pool = lampLight(shadowSize);
+    // Where the lamp will hold it: over its foot, at the height of the bulb.
+    pool.position.set(at.x, 1.5, at.z);
+    pool.target.position.set(at.x, 0, at.z);
+    return pool;
+  });
+  const porch = new PointLight(0xffc27a, 0, 7, 2);
+  const moon = new DirectionalLight(0x9fb4ff, 0);
+  moon.position.set(-7, 11, 16);
+  moon.target.position.set(0, 2, 4);
+  scene.add(fill, porch, moon, moon.target);
+  for (const pool of lamps) scene.add(pool, pool.target);
+  return { fill, lamps, porch, moon };
+}

@@ -9,14 +9,6 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 .icon { display: inline-flex; width: 1.25em; height: 1.25em; }
 .icon svg { width: 100%; height: 100%; fill: currentColor; }
 
-/* Title card: lettering over the live room, no panel. */
-.hud::before { content: ''; position: absolute; inset: 0; opacity: 0; transition: opacity .8s; background: radial-gradient(ellipse 75% 85% at 12% 88%, #000c, #0000 70%); }
-.hud[data-state='title']::before { opacity: 1; }
-.title { position: absolute; left: 6vw; bottom: 11vh; opacity: 0; transition: opacity .8s; text-shadow: 0 2px 24px #000, 0 0 2px #000; }
-.hud[data-state='title'] .title { opacity: 1; }
-.title-kicker { font: italic 400 clamp(14px, 1.5vw, 22px) Georgia, serif; color: var(--amber); letter-spacing: .04em; }
-.title-name { margin: .1em 0 .25em; font: 700 clamp(44px, 7.4vw, 124px)/.92 Georgia, serif; letter-spacing: -.015em; max-width: 9em; }
-@keyframes breathe { 50% { opacity: .35; } }
 
 .paused { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: .4em; opacity: 0; transition: opacity .25s; background: radial-gradient(ellipse at center, #0008, #000c); font-size: clamp(28px, 4vw, 56px); font-weight: 700; }
 .paused .icon { color: var(--brass); }
@@ -83,25 +75,8 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 .theatre.on { display: block; }
 .theatre > * { width: 100%; height: 100%; object-fit: contain; display: block; }
 
-/* Home screen choices: lettering under the title, no panels. */
-.menu { margin-top: 1.2em; font-size: clamp(14px, 1.3vw, 20px); }
-.hud[data-state='title'] .menu { pointer-events: auto; }
-.menu-body { display: flex; flex-direction: column; align-items: flex-start; gap: .5em; }
 .menu-button { font: inherit; letter-spacing: .24em; text-transform: uppercase; color: var(--paper); background: none; border: 0; border-bottom: 1px solid #0000; padding: .25em 0; cursor: pointer; text-shadow: inherit; transition: color .15s, border-color .15s, letter-spacing .15s; }
 .menu-button:hover, .menu-button:focus-visible { color: var(--amber); border-bottom-color: var(--amber); letter-spacing: .28em; outline: none; }
-.menu-main { color: var(--brass); font-weight: 700; }
-.menu-quiet { font-size: .8em; opacity: .7; }
-.menu-label { font: italic 400 1em Georgia, serif; color: var(--amber); letter-spacing: .04em; }
-.menu-wait { animation: breathe 2.4s ease-in-out infinite; }
-.menu-row { display: flex; align-items: center; gap: .6em; }
-.menu-name { font: 700 2.1em/1.1 Georgia, serif; min-width: 5.2em; text-align: center; }
-.menu-arrow { font: 700 2.2em/1 Georgia, serif; color: var(--brass); background: none; border: 0; cursor: pointer; padding: 0 .2em; text-shadow: inherit; }
-.menu-arrow:hover, .menu-arrow:focus-visible { color: var(--amber); outline: none; }
-.menu-code { font: 700 2em/1.2 Georgia, serif; letter-spacing: .3em; width: 7.2em; color: var(--paper); background: #0006; border: 0; border-bottom: 2px solid var(--brass); padding: .1em .2em; text-transform: uppercase; outline: none; user-select: text; }
-.menu-code::placeholder { color: #ede0c455; }
-.menu-roomcode { letter-spacing: .3em; text-align: left; min-width: 0; user-select: text; }
-.menu-link { font: 400 .8em Consolas, monospace; opacity: .75; user-select: text; }
-.menu-note { min-height: 1.4em; margin-top: .7em; font: italic 400 .95em Georgia, serif; color: var(--amber); }
 .paused-invite { font-size: .3em; margin-top: 1.6em; }
 .paused-leave { margin-top: .9em; }
 .hud[data-state='paused'] .paused-invite { pointer-events: auto; }

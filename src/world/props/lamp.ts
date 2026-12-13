@@ -12,8 +12,23 @@ export interface LampProp extends Prop {
 
 const AMBER = 0xffb868;
 
-/** A brass floor lamp with a fringed fabric shade. */
-export function lamp(mats: Materials, shadowSize: number): LampProp {
+/**
+ * The pool of light under a lamp's shade, which casts the shadows. It is made before the lamp
+ * itself, with the house's other lights: every light there will ever be is in the scene from
+ * the first picture on, so no surface ever needs its shader built again for a new count of lights.
+ */
+export function lampLight(shadowSize: number): SpotLight {
+  const pool = new SpotLight(AMBER, 0, 9, 1.15, 0.9, 1.6);
+  pool.castShadow = true;
+  pool.shadow.mapSize.set(shadowSize, shadowSize);
+  pool.shadow.bias = -0.0008;
+  pool.shadow.normalBias = 0.03;
+  pool.shadow.camera.near = 0.2;
+  return pool;
+}
+
+/** A brass floor lamp with a fringed fabric shade, round the light `pool` from lampLight(). */
+export function lamp(mats: Materials, pool: SpotLight): LampProp {
   const g = new Group();
   // Dull, aged brass. Polished brass threw the lamp's own light straight back off the foot as a white spot.
   const stand = new MeshStandardMaterial({ color: 0xb08a3c, metalness: 1, roughness: 0.62, envMapIntensity: 2 });
@@ -39,14 +54,8 @@ export function lamp(mats: Materials, shadowSize: number): LampProp {
 
   // The pool of light under the shade casts the shadows. The shade glows by its own emissive cloth, with no light
   // thrown round the room: a glow light washed the walls flat, cost a light in every lit pixel, and looked worse without.
-  const pool = new SpotLight(AMBER, 0, 9, 1.15, 0.9, 1.6);
   pool.position.set(0, 1.5, 0);
   pool.target.position.set(0, 0, 0);
-  pool.castShadow = true;
-  pool.shadow.mapSize.set(shadowSize, shadowSize);
-  pool.shadow.bias = -0.0008;
-  pool.shadow.normalBias = 0.03;
-  pool.shadow.camera.near = 0.2;
   g.add(pool, pool.target);
 
   return {

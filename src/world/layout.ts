@@ -28,7 +28,10 @@ export const FIXTURES = [
 /** The dressing mirror on the door wall, left of the door as you walk in, and where a guest stands to use it. */
 export const MIRROR = { x: -1.6, z: 4, standZ: 2.95, reach: 1.25 };
 
-/** Where each guest of the cast steps in: two rows inside the door, facing the screen. */
+/**
+ * Where each guest of the cast stops after walking in: two rows inside the door, facing the screen.
+ * The second row keeps clear of the front door's leaf where it stands open, on the mirror's side.
+ */
 export const STANDING = [
   { x: 0, z: 2.7 }, { x: -1.2, z: 2.7 }, { x: 1.2, z: 2.7 }, { x: -2.4, z: 2.7 }, { x: 2.4, z: 2.7 },
   { x: -0.6, z: 3.4 }, { x: 0.6, z: 3.4 }, { x: -1.8, z: 3.4 }, { x: 1.8, z: 3.4 },
@@ -36,3 +39,18 @@ export const STANDING = [
 
 /** Where the player walks in. */
 export const SPAWN = { x: 0, z: 2.7, yaw: Math.PI };
+
+/** How thick the room's walls are, and the brick front of the house laid against the outside of the door wall. Metres. */
+export const WALL = 0.14, FACADE = 0.16;
+
+/** The front door's leaf. */
+export const DOOR = { w: 0.98, h: 2.1 };
+
+/**
+ * The doorway through the door wall, on x = 0: the leaf's size and a lining board all round,
+ * through the wall and the brick front both.
+ */
+export const DOORWAY = { w: DOOR.w + 0.05, h: DOOR.h + 0.025, depth: WALL + FACADE };
+
+/** Where a guest waits on the step outside, beside the door and clear of it. */
+export const PORCH = { x: 0.95, z: 4.85 };

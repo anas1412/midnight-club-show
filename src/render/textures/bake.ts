@@ -28,10 +28,26 @@ function finish(data: Uint8Array, size: number, srgb: boolean): Texture {
 }
 
 /**
- * Generates colour, normal and roughness maps from one function of (u, v).
+ * The pixels of a generated surface, before they are textures: plain arrays, so the work can be
+ * done in a worker and handed over without copying.
+ */
+export interface Baked {
+  size: number;
+  colour: Uint8Array;
+  normal: Uint8Array;
+  rough: Uint8Array;
+}
+
+/** Turns baked pixels into the three maps a material takes. */
+export function maps(b: Baked): PBRMaps {
+  return { map: finish(b.colour, b.size, true), normalMap: finish(b.normal, b.size, false), roughnessMap: finish(b.rough, b.size, false) };
+}
+
+/**
+ * Generates the pixels of colour, normal and roughness maps from one function of (u, v).
  * The function must tile (unless the maps are used once, unrepeated).
  */
-export function bake(size: number, fn: (u: number, v: number, out: Texel) => void, normalStrength = 2): PBRMaps {
+export function bake(size: number, fn: (u: number, v: number, out: Texel) => void, normalStrength = 2): Baked {
   const n = size * size;
   const colour = new Uint8Array(n * 4), normal = new Uint8Array(n * 4), rough = new Uint8Array(n * 4);
   const height = new Float32Array(n);
@@ -60,5 +76,5 @@ export function bake(size: number, fn: (u: number, v: number, out: Texel) => voi
       normal[i * 4 + 2] = to8(inv * 0.5 + 0.5); normal[i * 4 + 3] = 255;
     }
   }
-  return { map: finish(colour, size, true), normalMap: finish(normal, size, false), roughnessMap: finish(rough, size, false) };
+  return { size, colour, normal, rough };
 }

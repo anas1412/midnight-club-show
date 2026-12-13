@@ -1,11 +1,11 @@
-import { bake, type PBRMaps } from './bake';
+import { bake, type Baked } from './bake';
 import { hash2, TileNoise } from './noise';
 
 /**
  * Floorboards. One tile is 2 m square: eight boards across, each about a metre long.
  * Colour is near-neutral so the material's colour sets the species.
  */
-export function planks(size = 512): PBRMaps {
+export function planks(size = 512): Baked {
   const noise = new TileNoise(11);
   const ROWS = 12;
   return bake(size, (u, v, t) => {
@@ -26,7 +26,7 @@ export function planks(size = 512): PBRMaps {
 }
 
 /** Straight furniture grain, one tile per metre. Neutral, tinted by the material. */
-export function grain(size = 256): PBRMaps {
+export function grain(size = 256): Baked {
   const noise = new TileNoise(23);
   return bake(size, (u, v, t) => {
     const g = noise.fbm(u, v, 2, 96, 4);

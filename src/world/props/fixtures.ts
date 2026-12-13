@@ -1,25 +1,89 @@
 import { CanvasTexture, CircleGeometry, CylinderGeometry, Group, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, TorusGeometry, type Mesh } from 'three';
 import { add, drape, rbox, turned } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
+import { mergeStatic } from '../../render/merge';
+import { DOOR, DOORWAY } from '../layout';
 import { PALETTE } from '../prop';
 import { nightView } from './outside';
 
-/** A panelled door in its frame. Origin on the floor at the wall face; faces +Z into the room. */
-export function door(mats: Materials): Group {
+/** The front door, which opens into the room. */
+export interface FrontDoor {
+  /** The frame, the lining through the wall, the sill and the leaf. Origin on the floor at the room's face of the wall, facing into the room (+Z). */
+  object: Group;
+  /**
+   * The leaf's outer face, for fixing things to: as seen from the street, x runs right, y up,
+   * and z out toward the street. Origin at the foot of the leaf, in the middle. It swings with the leaf.
+   */
+  outside: Group;
+  /** Swings the leaf: 0 shut, 1 open wide into the room. */
+  setOpen(t: number): void;
+}
+
+/**
+ * How far the leaf swings, open wide: most of the way back to the wall, where it is out of the
+ * way of anyone coming in or standing by the door, and clear of the mirror beside it.
+ */
+const SWING = 2.6;
+
+/**
+ * A panelled front door on hinges, in its frame. It hangs on the side of the mirror and swings
+ * back toward it, out of the way; the handle is on the left as you come in.
+ */
+export function frontDoor(mats: Materials): FrontDoor {
   const g = new Group();
   const frame = mats.wood(PALETTE.walnut), leaf = mats.wood(PALETTE.mahogany, 0.8);
-  const W = 0.98, H = 2.1;
+  const W = DOOR.w, H = DOOR.h, T = 0.045, depth = DOORWAY.depth;
+  // The architrave round the doorway on the room's side.
   for (const s of [-1, 1]) add(g, rbox(0.13, H + 0.1, 0.07, 0.015), frame, { x: s * (W / 2 + 0.065), y: (H + 0.1) / 2, z: 0.035 });
   add(g, rbox(W + 0.34, 0.15, 0.085, 0.015), frame, { y: H + 0.075, z: 0.0425 });
   add(g, rbox(W + 0.44, 0.04, 0.11, 0.012), frame, { y: H + 0.17, z: 0.055 });
-  add(g, rbox(W, H, 0.045, 0.008), leaf, { y: H / 2, z: 0.03 });
-  for (const [y, h] of [[1.5, 0.86], [0.56, 0.72]] as const) for (const s of [-1, 1]) {
-    add(g, rbox(0.34, h, 0.02, 0.01), leaf, { x: s * 0.22, y, z: 0.058 });
-    add(g, rbox(0.24, h - 0.1, 0.014, 0.008), leaf, { x: s * 0.22, y, z: 0.07 });
+  // The lining: boards round the opening right through the wall, the stop the leaf shuts against
+  // on the street side, and an oak sill underfoot.
+  const lining = W + 0.05;
+  for (const s of [-1, 1]) {
+    add(g, rbox(0.025, H + 0.025, depth, 0.004), frame, { x: s * (W / 2 + 0.0125), y: (H + 0.025) / 2, z: -depth / 2 });
+    add(g, rbox(0.014, H, 0.016, 0.003), frame, { x: s * (W / 2 - 0.007), y: H / 2, z: -0.0125 - T - 0.008 });
   }
-  add(g, rbox(0.05, 0.2, 0.008, 0.003), mats.brass, { x: 0.4, y: 1.02, z: 0.057 });
-  add(g, turned([[0, 0], [0.014, 0], [0.012, 0.03], [0.03, 0.045], [0.032, 0.065], [0, 0.075]], 16), mats.brass, { x: 0.4, y: 1.04, z: 0.06, rx: Math.PI / 2 });
-  return g;
+  add(g, rbox(lining, 0.025, depth, 0.004), frame, { y: H + 0.0125, z: -depth / 2 });
+  add(g, rbox(W, 0.014, 0.016, 0.003), frame, { y: H - 0.007, z: -0.0125 - T - 0.008 });
+  add(g, rbox(lining, 0.02, depth + 0.03, 0.006), frame, { y: 0.01, z: -depth / 2 + 0.015 });
+
+  // The leaf turns on its hinge edge, at the room's face of the leaf, so it swings into the room.
+  // Its parts are laid out from the hinge, toward -x.
+  const hinge = new Group();
+  hinge.position.set(W / 2, 0, -0.0125);
+  hinge.userData.dynamic = true;
+  g.add(hinge);
+  add(hinge, rbox(W - 0.004, H - 0.004, T, 0.008), leaf, { x: -W / 2, y: H / 2, z: -T / 2 });
+  // Four raised panels on the room's side; on the street side, one smooth sunk board for the plates.
+  for (const [y, h] of [[1.5, 0.86], [0.56, 0.72]] as const) for (const s of [-1, 1]) {
+    add(hinge, rbox(0.34, h, 0.02, 0.01), leaf, { x: -W / 2 + s * 0.22, y, z: 0.0055 });
+    add(hinge, rbox(0.24, h - 0.1, 0.014, 0.008), leaf, { x: -W / 2 + s * 0.22, y, z: 0.0175 });
+  }
+  for (const s of [-1, 1]) {
+    add(hinge, rbox(0.03, 1.86, 0.016, 0.006), leaf, { x: -W / 2 + s * 0.385, y: 1.05, z: -T - 0.006 });
+    add(hinge, rbox(0.8, 0.03, 0.016, 0.006), leaf, { x: -W / 2, y: 1.05 + s * 0.915, z: -T - 0.006 });
+  }
+  // A knob each side, on the edge away from the hinges.
+  for (const side of [1, -1]) {
+    const z = side > 0 ? 0 : -T;
+    add(hinge, rbox(0.05, 0.2, 0.008, 0.003), mats.brass, { x: -W + 0.09, y: 1.02, z: z + side * 0.0045 });
+    add(hinge, turned([[0, 0], [0.014, 0], [0.012, 0.03], [0.03, 0.045], [0.032, 0.065], [0, 0.075]], 16), mats.brass, { x: -W + 0.09, y: 1.04, z: z + side * 0.0075, rx: side * Math.PI / 2 });
+  }
+  for (const y of [0.25, H - 0.25]) add(hinge, rbox(0.012, 0.1, 0.03, 0.002), mats.brass, { x: -0.004, y, z: -T / 2 });
+
+  const outside = new Group();
+  outside.position.set(-W / 2, 0, -T - 0.012);
+  outside.rotation.y = Math.PI;
+  hinge.add(outside);
+  mergeStatic(g);
+  return {
+    object: g,
+    outside,
+    setOpen(t) {
+      hinge.rotation.y = SWING * Math.min(1, Math.max(0, t));
+    },
+  };
 }
 
 /** A sash window at night with drawn-back curtains, looking out on the street. `yaw` is the way it will face once placed. Origin at the window's centre on the wall face. */

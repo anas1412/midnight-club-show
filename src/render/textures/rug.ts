@@ -1,11 +1,11 @@
-import { bake, type PBRMaps } from './bake';
+import { bake, type Baked } from './bake';
 import { TileNoise } from './noise';
 
 type RGB = [number, number, number];
 const OX: RGB = [0.40, 0.07, 0.12], GREEN: RGB = [0.11, 0.27, 0.19], GOLD: RGB = [0.74, 0.56, 0.24], CREAM: RGB = [0.86, 0.8, 0.66], NAVY: RGB = [0.1, 0.12, 0.2];
 
 /** A patterned wool rug, 4:3. Used once, not repeated. */
-export function rug(size = 512): PBRMaps {
+export function rug(size = 512): Baked {
   const noise = new TileNoise(301);
   return bake(size, (u, v, t) => {
     const x = Math.abs(u - 0.5) * 2, y = Math.abs(v - 0.5) * 2;

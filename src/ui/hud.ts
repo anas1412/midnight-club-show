@@ -3,7 +3,7 @@ import type { Action, Bindings } from '../core/bindings';
 import type { QualityLevel } from '../core/settings';
 import { labelFor, type Layout } from '../core/keyboard-layout';
 import { icon, type IconName } from './icons';
-import { Menu, type MenuActions } from './menu';
+import type { MenuActions } from './menu';
 import { People } from './people';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: HTMLElement): HTMLElementTagNameMap[K] => {
@@ -27,7 +27,6 @@ const projected = new Vector3();
  */
 export class Hud {
   private root: HTMLElement;
-  private title: HTMLElement;
   private paused: HTMLElement;
   private legend: HTMLElement;
   private section!: HTMLElement;
@@ -67,7 +66,6 @@ export class Hud {
   private keyEls: { node: HTMLElement; action: Action }[] = [];
   private layout: Layout = 'qwerty';
 
-  readonly menu: Menu;
   private inviteButton: HTMLButtonElement;
   private pictureChoices: HTMLButtonElement[] = [];
   private pictureNote: HTMLElement;
@@ -79,10 +77,6 @@ export class Hud {
 
   constructor(parent: HTMLElement, private bindings: Bindings, actions: MenuActions, onSound: (volume: number, muted: boolean) => void, onVoice: (i: number, volume: number, muted: boolean) => void, onQuality: (level: QualityLevel) => void) {
     this.root = el('div', 'hud', parent);
-    this.title = el('div', 'title', this.root);
-    el('div', 'title-kicker', this.title).textContent = 'Doors open at midnight';
-    el('h1', 'title-name', this.title).textContent = 'Midnight Movie Club';
-    this.menu = new Menu(this.title, actions);
 
     this.paused = el('div', 'paused', this.root);
     this.paused.append(icon('pause'));

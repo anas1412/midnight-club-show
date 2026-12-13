@@ -6,6 +6,8 @@ export default defineConfig({
   // No automatic reload: a save must not throw whoever is playing back to the title screen.
   // Press F5 to pick up changes.
   server: { hmr: false },
+  // The loading worker is a module of its own, sharing code with the page.
+  worker: { format: 'es' },
   build: {
     target: 'es2022',
     chunkSizeWarningLimit: 1500,
