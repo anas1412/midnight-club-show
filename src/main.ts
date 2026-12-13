@@ -19,6 +19,7 @@ import { SCREEN, showScreen } from './show/screen';
 import { ScreenShare } from './show/share';
 import { CHANNELS } from './show/channels';
 import { loudnessAt, Tube } from './show/tube';
+import { loadPeer } from './net/peer-loader';
 import { Chat } from './ui/chat';
 import { Voice } from './net/voice';
 import { inviteLink, Session } from './net/session';
@@ -613,6 +614,9 @@ const setQuality = (level: QualityLevel): void => {
 hud.setQuality(settings.quality, false);
 warmLights();
 engine.start();
+// The link for shared rooms comes in the background, once the house is up and the network is quiet.
+const whenIdle = window.requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 1500));
+whenIdle(() => void loadPeer().catch(() => { /* fetched again when a room is opened or joined */ }));
 
 // Handles for testing from the console.
 Object.assign(window, {

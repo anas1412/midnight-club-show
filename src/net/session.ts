@@ -1,4 +1,5 @@
-import { Peer, type DataConnection, type MediaConnection } from 'peerjs';
+import type { DataConnection, MediaConnection, Peer } from 'peerjs';
+import { loadPeer } from './peer-loader';
 import { hasRelay, iceServers } from './relay';
 import { isMessage, pickFree, PROTOCOL, roomCode, successors, type GuestState, type Message } from './protocol';
 
@@ -128,7 +129,7 @@ export class Session {
     const epoch = ++this.epoch, until = Date.now() + patience;
     return new Promise((resolve, reject) => {
       // The relay pass is fetched first, so the link can fall back on the relay if a direct one fails.
-      const attempt = (): void => void iceServers().then((servers) => {
+      const attempt = (): void => void Promise.all([iceServers(), loadPeer()]).then(([servers, Peer]) => {
         if (epoch !== this.epoch) return;
         const peer = this.peer = new Peer(PREFIX + this.code, { config: { iceServers: servers } });
         peer.on('open', () => {
@@ -149,7 +150,7 @@ export class Session {
         });
         peer.on('connection', (conn) => { if (epoch === this.epoch) this.admit(conn); });
         peer.on('call', (call) => this.receive(call));
-      });
+      }, (e: unknown) => { if (epoch === this.epoch) reject(e); });
       attempt();
     });
   }
@@ -163,7 +164,7 @@ export class Session {
   /** Connects to the room's host. `patience` keeps trying for that long when nobody answers. */
   private connect(patience: number, failed: (reason: string) => void): void {
     const epoch = ++this.epoch, until = Date.now() + patience;
-    const attempt = (): void => void iceServers().then((servers) => {
+    const attempt = (): void => void Promise.all([iceServers(), loadPeer()]).then(([servers, Peer]) => {
       if (epoch !== this.epoch) return;
       const peer = this.peer = new Peer({ config: { iceServers: servers } });
       const again = (reason: string): void => {
@@ -186,7 +187,7 @@ export class Session {
       });
       peer.on('call', (call) => this.receive(call));
       peer.on('error', (e) => again(e.type === 'peer-unavailable' ? `There is no room ${this.code}` : 'The connection was lost'));
-    });
+    }, () => { if (epoch === this.epoch) failed('Could not load the connection. Check the network and try again.'); });
     attempt();
   }
 
