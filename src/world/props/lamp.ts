@@ -1,4 +1,4 @@
-import { BackSide, CylinderGeometry, Group, MeshBasicMaterial, MeshStandardMaterial, PointLight, SpotLight, TorusGeometry } from 'three';
+import { BackSide, CylinderGeometry, Group, MeshBasicMaterial, MeshStandardMaterial, SpotLight, TorusGeometry } from 'three';
 import { add, turned } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
 import { PALETTE, type Prop } from '../prop';
@@ -6,8 +6,6 @@ import { PALETTE, type Prop } from '../prop';
 export interface LampProp extends Prop {
   /** Sets the lamp's brightness, 0 (off) to 1 (full). */
   setLevel(level: number): void;
-  /** The glow through the shade. Whoever dims the lamps also switches this out of the scene when it gives nothing. */
-  readonly glow: PointLight;
   /** Sets the size of the shadow map, in pixels a side. */
   setShadowSize(pixels: number): void;
 }
@@ -39,7 +37,8 @@ export function lamp(mats: Materials, shadowSize: number): LampProp {
   const bulb = mats.glow(AMBER, 1.3);
   add(g, turned([[0, 0], [0.03, 0.01], [0.045, 0.05], [0.03, 0.1], [0, 0.11]], 12), bulb, { y: 1.44, cast: false });
 
-  // The pool of light under the shade casts the shadows; the point light is the glow through the fabric.
+  // The pool of light under the shade casts the shadows. The shade glows by its own emissive cloth, with no light
+  // thrown round the room: a glow light washed the walls flat, cost a light in every lit pixel, and looked worse without.
   const pool = new SpotLight(AMBER, 0, 9, 1.15, 0.9, 1.6);
   pool.position.set(0, 1.5, 0);
   pool.target.position.set(0, 0, 0);
@@ -48,13 +47,10 @@ export function lamp(mats: Materials, shadowSize: number): LampProp {
   pool.shadow.bias = -0.0008;
   pool.shadow.normalBias = 0.03;
   pool.shadow.camera.near = 0.2;
-  const glow = new PointLight(AMBER, 0, 7.5, 1.8);
-  glow.position.set(0, 1.62, 0);
-  g.add(pool, pool.target, glow);
+  g.add(pool, pool.target);
 
   return {
     object: g,
-    glow,
     setShadowSize(pixels: number) {
       if (pool.shadow.mapSize.x === pixels) return;
       pool.shadow.mapSize.set(pixels, pixels);
@@ -66,7 +62,6 @@ export function lamp(mats: Materials, shadowSize: number): LampProp {
     seats: [],
     setLevel(level: number) {
       pool.intensity = 30 * level;
-      glow.intensity = 4.5 * level;
       // Kept under the level where the shade blooms to white: a dim bulb behind cloth.
       shadeMat.emissiveIntensity = 0.1 + 0.5 * level;
       lining.color.set(0xf2c98a).multiplyScalar(0.12 + 0.62 * level);

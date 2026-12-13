@@ -459,7 +459,6 @@ const frame = (dt: number, time: number): void => {
   showLevel = lerp(showLevel, showOn ? 1 : 0, damp(2.2, dt));
   const house = 1 - showLevel * 0.985;
   room.lamps.forEach((l, i) => l.setLevel(house * (0.96 + 0.04 * Math.sin(time * 9 + i * 2))));
-  glowsFor(house);
   room.fill.intensity = 0.015 + 0.855 * house;
   // The soft light from all around goes down with the lamps, or the room never gets dark.
   scene.environmentIntensity = 0.02 + 0.28 * house;
@@ -569,30 +568,22 @@ const engine = new Engine(frame);
 renderer.info.autoReset = false;
 const reset = (): void => { renderer.info.reset(); requestAnimationFrame(reset); };
 requestAnimationFrame(reset);
-// Lights that come and go (the screen's spill, the lamps' glow) change which shader every
+// Lights that come and go (the screen's spill) change which shader every
 // material needs, and so does each pass that redraws the scene its own way (shadows, occlusion).
 // A shader built mid-game stops the frame for as long as it takes, which is the stutter when a
 // show starts. So the room is drawn for real at load, once lit, once mid-fade and once dark with
 // the film running, with nothing left out for being off-camera: every shader play will need is built now.
-/**
- * Every light in the scene is paid for by every lit pixel, whatever its brightness, so the lamps'
- * glow is taken out of the scene with the house lights down, where it is not seen. Both lamps
- * switch together: one on and one off would be one more set of shaders to build.
- */
-const glowsFor = (house: number): void => { for (const l of room.lamps) l.glow.visible = house > 0.03; };
 const warmLights = (): void => {
   const skipped: { frustumCulled: boolean }[] = [];
   scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; skipped.push(o); } });
   for (const level of [0, 0.5, 1]) {
     room.lamps.forEach((l) => l.setLevel(1 - level * 0.985));
-    glowsFor(1 - level * 0.985);
     screen.update(0, level);
     room.projector.run(level, 0);
     room.mirror.refresh(renderer, scene, camera);
     post.render(0, 0, 1, 1);
   }
   room.lamps.forEach((l) => l.setLevel(1));
-  glowsFor(1);
   screen.update(0, 0);
   room.projector.run(0, 0);
   for (const o of skipped) o.frustumCulled = true;
