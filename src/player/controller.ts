@@ -58,6 +58,14 @@ export class Player {
     this.x = this.spawn.x; this.z = this.spawn.z; this.yaw = this.spawn.yaw;
   }
 
+  /** Puts the guest on this spot at once, standing. */
+  standAt(x: number, z: number, yaw: number): void {
+    this.setSeat(null);
+    this.remote = null;
+    this.speed = 0; this.rising = 0;
+    this.x = x; this.z = z; this.yaw = yaw;
+  }
+
   /** Hands the keyboard and camera to this guest. */
   takeControl(): void {
     this.active = true;

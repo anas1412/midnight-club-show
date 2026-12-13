@@ -37,6 +37,9 @@ export class Hud {
   private micItem: HTMLElement;
   readonly people: People;
   private net: HTMLElement;
+  private dress: HTMLElement;
+  private dressName: HTMLElement;
+  private dressNote: HTMLElement;
   private keyEls: { node: HTMLElement; action: Action }[] = [];
   private layout: Layout = 'qwerty';
 
@@ -64,6 +67,11 @@ export class Hud {
     this.inviteButton.type = 'button';
     this.inviteButton.textContent = 'Copy invite link';
     this.inviteButton.addEventListener('click', () => actions.copyLink());
+    const leave = el('button', 'menu-button paused-invite paused-leave', this.paused);
+    leave.type = 'button';
+    leave.textContent = 'Leave';
+    // Stops the click from also counting as "click to carry on".
+    leave.addEventListener('click', (e) => { e.stopPropagation(); actions.leave(); });
     // Sound is each person's own: set here, kept for next time.
     const sound = el('div', 'sound', this.paused);
     this.muteButton = el('button', 'sound-mute', sound);
@@ -75,7 +83,7 @@ export class Hud {
     this.slider.addEventListener('input', () => onSound(Number(this.slider.value) / 100, false));
     this.muteButton.addEventListener('click', () => onSound(Number(this.slider.value) / 100, !this.isMuted));
     el('span', 'sound-what', sound).textContent = 'Film and music';
-    this.people = new People(this.paused, onVoice);
+    this.people = new People(this.paused, onVoice, (i) => actions.giveHost(i));
 
     this.strip = el('div', 'strip', this.root);
     this.group('walk', 'Move', ['forward', 'left', 'back', 'right']);
@@ -83,7 +91,7 @@ export class Hud {
     look.append(icon('mouse'));
     el('span', 'strip-label', look).textContent = 'Look, scroll to zoom';
     this.sitLabel = this.group('armchair', 'Sit', ['interact']);
-    this.group('reel', 'Show', ['show']);
+    this.group('reel', 'Show', ['show']).parentElement!.classList.add('host-only');
     this.group('share', 'Share screen', ['share']);
     this.lockLabel = this.group('lock', 'Anyone shares', ['lock']);
     this.lockItem = this.lockLabel.parentElement!;
@@ -96,6 +104,19 @@ export class Hud {
     this.prompt = el('div', 'prompt', this.root);
     this.keycap('interact', this.prompt);
     this.promptText = el('span', 'prompt-text', this.prompt);
+    // At the dressing mirror: who you would be, and the keys that turn through the guests.
+    this.dress = el('div', 'dress', this.root);
+    el('div', 'dress-label', this.dress).textContent = 'At the mirror';
+    const turn = el('div', 'dress-row', this.dress);
+    this.keycap('left', turn);
+    this.dressName = el('div', 'dress-name', turn);
+    this.keycap('right', turn);
+    const keys = el('div', 'dress-keys', this.dress);
+    this.keycap('interact', keys);
+    el('span', 'strip-label', keys).textContent = 'Wear';
+    this.keycap('back', keys);
+    el('span', 'strip-label', keys).textContent = 'Step away';
+    this.dressNote = el('div', 'dress-note', this.dress);
     this.readout = el('pre', 'readout', this.root);
     this.net = el('div', 'net', this.root);
     this.setLayout('qwerty');
@@ -157,6 +178,12 @@ export class Hud {
     this.prompt.classList.add('on');
   }
 
+  /** Shows the mirror's choice of guest, or hides it with `null`. */
+  setDressing(name: string | null, note = ''): void {
+    this.root.classList.toggle('dressing', name !== null);
+    if (name !== null) { this.dressName.textContent = name; this.dressNote.textContent = note; }
+  }
+
   setMic(on: boolean): void {
     this.micLabel.textContent = on ? 'Mic on' : 'Mic off';
     this.micItem.classList.toggle('live', on);
@@ -165,6 +192,7 @@ export class Hud {
   /** The host alone sees the key that decides who may share a screen. */
   setHost(host: boolean, locked: boolean): void {
     this.lockItem.style.display = host ? '' : 'none';
+    this.root.classList.toggle('hosting', host);
     this.lockLabel.textContent = locked ? 'Host shares only' : 'Anyone shares';
   }
 

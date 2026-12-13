@@ -1,7 +1,7 @@
 import { BufferAttribute, BufferGeometry, Color } from 'three';
 import { meshField, type SurfaceMesh } from './mesher';
 import type { Rig } from './rig';
-import { fieldAt, type Field, type Prim } from './sdf';
+import { fieldAt, hung, type Field, type Prim } from './sdf';
 import type { CharacterSpec } from './spec';
 
 export interface BuiltCharacter {
@@ -10,7 +10,12 @@ export interface BuiltCharacter {
   /** The furred part of the skin, drawn again for each fur shell. */
   fur: BufferGeometry;
   garments: BufferGeometry[];
+  /** Where each button sits and which way it faces, in the rest pose. */
+  buttons: { garment: number; at: [number, number, number]; out: [number, number, number] }[];
 }
+
+/** Bones a sleeve or a trouser leg hangs on. */
+const LIMB = /^(arm|fore|thigh|shin)/, SLEEVE = /^(arm|fore)/;
 
 const smooth = (a: number, b: number, v: number): number => {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
@@ -61,7 +66,12 @@ function toGeometry(m: SurfaceMesh, indices: Uint32Array, body: Prim[], rig: Rig
 /** Generates every mesh of a character from its description. */
 export function buildCharacter(spec: CharacterSpec, rig: Rig, cell: number): BuiltCharacter {
   const bodyField: Field = { prims: spec.body };
-  const garmentFields: Field[] = spec.garments.map((g) => ({ prims: g.prims, carve: g.carve }));
+  // Cloth hangs: a trouser leg falls straight from the knee, and a draped garment from the chest and belly.
+  // Sleeves are left alone; an arm is not upright, so nothing hangs along it.
+  const garmentFields: Field[] = spec.garments.map((g) => ({
+    prims: g.prims.map((p) => (/^shin/.test(p.bone) ? hung(p, 0.3) : g.drape && !LIMB.test(p.bone) ? hung(p, g.drape, 0.05) : p)),
+    carve: g.carve,
+  }));
   const clothAt = (x: number, y: number, z: number): number => {
     let d = 1e3;
     for (const f of garmentFields) d = Math.min(d, fieldAt(f, x, y, z));
@@ -119,8 +129,46 @@ export function buildCharacter(spec: CharacterSpec, rig: Rig, cell: number): Bui
       axis[i * 3] = ax / l; axis[i * 3 + 1] = ay / l; axis[i * 3 + 2] = az / l;
     }
     geo.setAttribute('limb', new BufferAttribute(axis, 3));
+    // Where the tailor would sew: `x` crosses zero on the line where a sleeve or trouser leg
+    // meets the body of the garment, and `y` is the distance from a cut edge, for the hem.
+    const sew = new Float32Array(n * 2);
+    // Only the armhole is a seam worth showing; where a trouser leg meets the seat there is none.
+    const onLimb = garment.prims.filter((p) => SLEEVE.test(p.bone)), onTrunk = garment.prims.filter((p) => !SLEEVE.test(p.bone));
+    for (let i = 0; i < n; i++) {
+      const x = gm.positions[i * 3], y = gm.positions[i * 3 + 1], z = gm.positions[i * 3 + 2];
+      let a = 1, b = 1;
+      for (const p of onLimb) a = Math.min(a, p.dist(x, y, z));
+      for (const p of onTrunk) b = Math.min(b, p.dist(x, y, z));
+      sew[i * 2] = onLimb.length && onTrunk.length ? Math.max(-0.1, Math.min(0.1, a - b)) : 1;
+      sew[i * 2 + 1] = garment.carve ? Math.min(1, garment.carve(x, y, z)) : 1;
+    }
+    geo.setAttribute('sew', new BufferAttribute(sew, 2));
     return geo;
   });
 
-  return { skin, fur: furGeo, garments };
+  // Buttons go down the centre front: the closed part of the front is found on the garment
+  // itself, from the hem up to the bottom of the opening, and the buttons are spread along it.
+  const buttons: BuiltCharacter['buttons'] = [];
+  spec.garments.forEach((garment, gi) => {
+    if (!garment.buttons) return;
+    const f = garmentFields[gi];
+    const front = (y: number): number => {
+      for (let z = 0.5; z > 0.03; z -= 0.003) if (fieldAt(f, 0, y, z) <= 0) return z;
+      return 0;
+    };
+    let low = 0, high = 0;
+    for (let y = 0.3; y < 1.7; y += 0.005) {
+      if (front(y)) { if (!low) low = y; high = y; } else if (low) break;
+    }
+    if (!low) return;
+    const n = garment.buttons.count, from = high - 0.035, to = low + 0.04;
+    for (let i = 0; i < n; i++) {
+      const y = n === 1 ? from : from + ((to - from) * i) / (n - 1), z = front(y), e = 0.004;
+      const gy = fieldAt(f, 0, y + e, z) - fieldAt(f, 0, y - e, z), gz = fieldAt(f, 0, y, z + e) - fieldAt(f, 0, y, z - e);
+      const l = Math.hypot(gy, gz) || 1;
+      buttons.push({ garment: gi, at: [0, y, z], out: [0, gy / l, gz / l] });
+    }
+  });
+
+  return { skin, fur: furGeo, garments, buttons };
 }

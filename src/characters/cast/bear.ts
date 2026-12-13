@@ -1,6 +1,7 @@
-import { CylinderGeometry, Group, SphereGeometry } from 'three';
+import { CylinderGeometry, SphereGeometry } from 'three';
 import { add, turned } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
+import { perch, pressed, seat, type Brow } from './hats';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim } from '../sdf';
 import type { CharacterSpec, GarmentSpec } from '../spec';
@@ -59,36 +60,35 @@ function garments(): GarmentSpec[] {
     { name: 'trousers', prims: trousers, color: TWEED, carve: (_x, y) => Math.min(y - 0.11, 0.82 - y) },
     { name: 'shirt', prims: shirt, color: SHIRT, carve: (_x, y) => y - 0.76 },
     {
-      name: 'jacket', prims: jacket, color: GREEN,
+      name: 'jacket', buttons: { count: 3, color: 0x3a2a1c }, drape: 0.2, prims: jacket, color: GREEN,
       carve: (x, y, z) => Math.min(ball(x, y, z, [0, 1.12, 0.24], [0.08, 0.21, 0.15]), ball(x, y, z, [0, 1.27, 0], [0.14, 0.085, 0.14]), y - 0.67),
     },
   ];
 }
 
 /** Fez with a tassel, bow tie, nose and fingers. */
-function dress(rig: Rig, mats: Materials): void {
+function dress(rig: Rig, mats: Materials, fit: Brow): void {
   const head = rig.bone('head'), h = rig.rest('head');
-  const fez = new Group();
-  fez.position.set(0.01, 1.57 - h.y, 0.0 - h.z);
-  fez.rotation.set(-0.06, 0, -0.1);
+  const fez = seat(head, h, fit, 0.004);
+  fez.rotation.set(-0.05, 0, -0.08);
   add(fez, turned([[0, 0], [0.08, 0], [0.066, 0.092], [0.06, 0.096], [0, 0.096]], 32), mats.felt(OXBLOOD));
   const black = mats.felt(0x15120f);
   add(fez, new CylinderGeometry(0.003, 0.003, 0.07, 6), black, { x: 0.035, y: 0.1, rz: Math.PI / 2 });
   add(fez, new CylinderGeometry(0.003, 0.003, 0.06, 6), black, { x: 0.07, y: 0.07 });
   add(fez, new SphereGeometry(0.011, 10, 8), black, { x: 0.07, y: 0.035 }).scale.y = 1.7;
-  head.add(fez);
   nose(rig, [0, 1.39, 0.31], 0.032, 0x120c0a);
   bowTie(rig, mats, [0, 1.19, 0.158], 0x15120f, 1.35);
   fingers(rig, B, LOOK.handR, PAW);
 }
 
 export function bear(): CharacterSpec {
+  const prims = body(), fit = perch(prims, 0.01, 0, 0.08);
   return {
     name: 'Bear',
     bones: bipedBones(B),
-    body: body(),
+    body: prims,
     garments: garments(),
-    furMask: (x, y, z) => ball(x, y, z, [0.01, 1.6, 0], [0.086, 0.05, 0.086]),
+    furMask: pressed(fit, 0.006, 0.004),
     furLength: 0.034,
     eyes: [
       { pos: [0.078, 1.455, 0.172], radius: 0.025, iris: 0x3a2414, yaw: 0.3 },
@@ -98,6 +98,6 @@ export function bear(): CharacterSpec {
     legs: { thigh: B.hipY - B.kneeY, shin: B.kneeY - B.ankleY, ankle: B.ankleY, hipWidth: B.hipX },
     seatRise: 0.12,
     tailBones: 1,
-    dress,
+    dress: (rig, mats) => dress(rig, mats, fit),
   };
 }

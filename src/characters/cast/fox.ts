@@ -1,6 +1,7 @@
 import { CylinderGeometry, Group, MeshPhysicalMaterial, SphereGeometry } from 'three';
 import { add, turned, worldUV } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
+import { perch, pressed, seat, type Brow } from './hats';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim, type V3 } from '../sdf';
 import type { BoneSpec, CharacterSpec, GarmentSpec } from '../spec';
@@ -108,7 +109,7 @@ function garments(): GarmentSpec[] {
     { name: 'trousers', prims: trousers, color: SUIT, stripe: PIN, carve: (_x, y) => Math.min(y - 0.105, 0.75 - y) },
     { name: 'shirt', prims: shirt, color: SHIRT, carve: (_x, y) => y - 0.7 },
     {
-      name: 'jacket', prims: jacket, color: SUIT, stripe: PIN,
+      name: 'jacket', buttons: { count: 2, color: 0x2a1c14 }, drape: 0.16, prims: jacket, color: SUIT, stripe: PIN,
       // Open the front in a V down to the button, and cut the neck hole and hem.
       carve: (x, y, z) => Math.min(ell(x, y, z, [0, 1.02, 0.15], [0.06, 0.185, 0.1]), ell(x, y, z, [0, 1.13, 0.0], [0.1, 0.075, 0.1]), y - 0.635),
     },
@@ -116,14 +117,12 @@ function garments(): GarmentSpec[] {
 }
 
 /** Straw boater, bow tie and nose: rigid pieces fixed to bones. */
-function dress(rig: Rig, mats: Materials): void {
+function dress(rig: Rig, mats: Materials, fit: Brow): void {
   const head = rig.bone('head'), headAt = rig.rest('head');
-  const hat = new Group();
-  hat.position.set(0, 1.44 - headAt.y, 0.035 - headAt.z);
-  hat.rotation.set(0.14, 0, -0.12);
+  const hat = seat(head, headAt, fit, 0.004);
+  hat.rotation.set(0.1, 0, -0.1);
   add(hat, worldUV(turned([[0.06, 0], [0.118, 0], [0.121, 0.006], [0.118, 0.012], [0.078, 0.014], [0.075, 0.06], [0.07, 0.068], [0, 0.068]], 36), 0.25), mats.straw);
   add(hat, new CylinderGeometry(0.0775, 0.0785, 0.024, 36, 1, true), mats.felt(0x6e1423), { y: 0.027 });
-  head.add(hat);
 
   const nose = new MeshPhysicalMaterial({ color: 0x120c0a, roughness: 0.25, clearcoat: 0.8, envMapIntensity: 5 });
   const tip = add(head, new SphereGeometry(0.025, 16, 12), nose, { x: 0, y: 1.27 - headAt.y, z: 0.33 - headAt.z });
@@ -144,15 +143,13 @@ function dress(rig: Rig, mats: Materials): void {
 }
 
 export function fox(): CharacterSpec {
+  const prims = body(), fit = perch(prims, 0, 0.035, 0.078);
   return {
     name: 'Fox',
     bones: bones(),
-    body: body(),
+    body: prims,
     garments: garments(),
-    furMask: (x, y, z) => {
-      const qx = x / 0.1, qy = (y - 1.455) / 0.045, qz = (z - 0.035) / 0.1;
-      return (Math.sqrt(qx * qx + qy * qy + qz * qz) - 1) * 0.045;
-    },
+    furMask: pressed(fit, 0.03, 0.004),
     furLength: 0.03,
     eyes: [
       { pos: [0.074, 1.335, 0.146], radius: 0.033, iris: 0xd9902a, yaw: 0.32 },
@@ -162,6 +159,6 @@ export function fox(): CharacterSpec {
     legs: { thigh: HIP_Y - KNEE_Y, shin: KNEE_Y - ANKLE_Y, ankle: ANKLE_Y, hipWidth: HIP_X },
     seatRise: 0.1,
     tailBones: 5,
-    dress,
+    dress: (rig, mats) => dress(rig, mats, fit),
   };
 }

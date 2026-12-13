@@ -10,6 +10,10 @@ export interface MenuActions {
   copyLink(): void;
   enter(): void;
   back(): void;
+  /** Walk out of the room, back to the home screen. */
+  leave(): void;
+  /** Host only: hand the room to guest `i`. */
+  giveHost(i: number): void;
 }
 
 export type MenuStep =

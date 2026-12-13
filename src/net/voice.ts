@@ -87,6 +87,13 @@ export class Voice {
     this.heard.delete(i);
   }
 
+  /** Guest `from` plays `to` now: the same voice under a new number. */
+  move(from: number, to: number): void {
+    const h = this.heard.get(from);
+    if (!h) return;
+    this.heard.delete(from); this.heard.set(to, h);
+  }
+
   detachAll(): void {
     for (const i of [...this.heard.keys()]) this.detach(i);
   }

@@ -1,6 +1,7 @@
-import { CylinderGeometry, Group, MeshPhysicalMaterial, MeshStandardMaterial, SphereGeometry } from 'three';
+import { CylinderGeometry, MeshPhysicalMaterial, MeshStandardMaterial, SphereGeometry } from 'three';
 import { add, rbox } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
+import { perch, pressed, seat, type Brow } from './hats';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim, type V3 } from '../sdf';
 import type { CharacterSpec, GarmentSpec } from '../spec';
@@ -77,23 +78,21 @@ function garments(): GarmentSpec[] {
     { name: 'trousers', prims: trousers, color: CHARCOAL, carve: (_x, y) => Math.min(y - 0.09, 0.6 - y) },
     { name: 'shirt', prims: shirt, color: SHIRT, carve: (_x, y) => y - 0.56 },
     {
-      name: 'waistcoat', prims: waistcoat, color: OXBLOOD,
+      name: 'waistcoat', buttons: { count: 3, color: 0xc9a24a }, drape: 0.08, prims: waistcoat, color: OXBLOOD,
       carve: (x, y, z) => Math.min(ball(x, y, z, [0, 0.83, 0.14], [0.05, 0.125, 0.09]), ball(x, y, z, [0, 0.9, 0], [0.088, 0.06, 0.088]), y - 0.535),
     },
   ];
 }
 
-/** Flat cap, nose, teeth, whiskers and waistcoat buttons. */
-function dress(rig: Rig, mats: Materials): void {
+/** Flat cap, nose, teeth and whiskers. */
+function dress(rig: Rig, mats: Materials, fit: Brow): void {
   const head = rig.bone('head'), h = rig.rest('head');
   const tweed = mats.felt(0x6b5a3c);
-  const cap = new Group();
-  cap.position.set(0, 1.183 - h.y, 0.04 - h.z);
-  cap.rotation.set(0.16, 0, 0.06);
+  const cap = seat(head, h, fit, -0.026);
+  cap.rotation.set(0.14, 0, 0.05);
   add(cap, new SphereGeometry(1, 24, 14), tweed).scale.set(0.076, 0.036, 0.1);
   add(cap, new SphereGeometry(1, 20, 10), tweed, { y: -0.012, z: 0.085 }).scale.set(0.062, 0.008, 0.05);
   add(cap, new SphereGeometry(0.009, 10, 8), tweed, { y: 0.036 });
-  head.add(cap);
 
   const gloss = new MeshPhysicalMaterial({ color: 0xc97f80, roughness: 0.3, clearcoat: 0.6, envMapIntensity: 4 });
   add(head, new SphereGeometry(0.017, 14, 10), gloss, { y: 1.03 - h.y, z: 0.298 - h.z });
@@ -104,21 +103,16 @@ function dress(rig: Rig, mats: Materials): void {
     add(head, whisker, hair, { x: side * 0.078, y: 1.018 - h.y + (i - 1) * 0.012, z: 0.245 - h.z - i * 0.004, rz: side * (-Math.PI / 2 + (i - 1) * 0.22), ry: side * -0.25, cast: false });
   }
 
-  const spine = rig.bone('spine'), sp = rig.rest('spine');
-  for (const y of [0.685, 0.635, 0.585]) {
-    const t = (y - BELLY.c[1]) / (BELLY.r[1] + 0.024);
-    const z = BELLY.c[2] + (BELLY.r[2] + 0.026) * Math.sqrt(Math.max(0, 1 - t * t));
-    add(spine, new SphereGeometry(0.009, 10, 8), mats.brass, { y: y - sp.y, z: z - sp.z });
-  }
 }
 
 export function rat(): CharacterSpec {
+  const prims = body(), fit = perch(prims, 0, 0.04, 0.076);
   return {
     name: 'Rat',
     bones: bipedBones(B),
-    body: body(),
+    body: prims,
     garments: garments(),
-    furMask: (x, y, z) => ball(x, y, z, [0, 1.183, 0.04], [0.08, 0.04, 0.1]),
+    furMask: pressed({ ...fit, rz: 0.1 }, 0.004, 0.004),
     furLength: 0.022,
     eyes: [
       { pos: [0.062, 1.075, 0.128], radius: 0.026, iris: 0x2a1a14, yaw: 0.4 },
@@ -129,6 +123,6 @@ export function rat(): CharacterSpec {
     seatRise: 0.09,
     tailBones: TAIL.length - 1,
     tailSeat: 0.7,
-    dress,
+    dress: (rig, mats) => dress(rig, mats, fit),
   };
 }

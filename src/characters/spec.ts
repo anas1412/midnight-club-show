@@ -9,6 +9,13 @@ export interface GarmentSpec {
   prims: Prim[];
   carve?: (x: number, y: number, z: number) => number;
   color: number;
+  /**
+   * How far the body of the garment hangs free below the chest and belly, in metres:
+   * a jacket or a jumper falls from its widest point instead of clinging underneath it.
+   */
+  drape?: number;
+  /** Buttons down the front, spaced evenly from the bottom of the opening to the hem. */
+  buttons?: { count: number; color: number };
   /** Colour of the pinstripe, if the cloth has one. */
   stripe?: number;
 }

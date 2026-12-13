@@ -1,4 +1,5 @@
 import { Peer, type DataConnection, type MediaConnection } from 'peerjs';
+import { hasRelay, iceServers } from './relay';
 import { isMessage, pickFree, PROTOCOL, roomCode, successors, type GuestState, type Message } from './protocol';
 
 const MISMATCH = 'This room is running a different version of the game. Everyone should refresh the page, the host first.';
@@ -26,6 +27,10 @@ export interface SessionEvents {
   screen(stream: MediaStream | null): void;
   /** Guest `i`'s voice arrived, or went (`null`). */
   voice(i: number, stream: MediaStream | null): void;
+  /** The host started or stopped the show. */
+  show(on: boolean): void;
+  /** Whoever played guest `from` plays `to` now. Equal numbers: this browser asked and was refused. */
+  swapped(from: number, to: number): void;
   /** Guest `by` said something in the room. */
   chat(by: number, text: string): void;
   /** The host ended this browser's own screen share. */
@@ -54,6 +59,8 @@ export class Session {
   hostIndex = -1;
   /** True when only the host may share a screen. */
   locked = false;
+  /** Whether the show is running, as the host last said. */
+  private showing = false;
   private peer: Peer | null = null;
   /** Host: every guest's connection, by the guest they play. Guest: the host under key -1. */
   private links = new Map<number, DataConnection>();
@@ -73,6 +80,8 @@ export class Session {
   private stream: MediaStream | null = null;
   private sharer = -1;
   private asked = false;
+  /** The guest the host has named to take the room over, or -1. */
+  private heir = -1;
   /** Walking back in after the host changed: take the same guest without asking the player. */
   private returning = false;
   /** Goes up with every connection made, so a dropped one's late events are ignored. */
@@ -114,12 +123,13 @@ export class Session {
   private open(patience: number): Promise<void> {
     const epoch = ++this.epoch, until = Date.now() + patience;
     return new Promise((resolve, reject) => {
-      const attempt = (): void => {
+      // The relay pass is fetched first, so the link can fall back on the relay if a direct one fails.
+      const attempt = (): void => void iceServers().then((servers) => {
         if (epoch !== this.epoch) return;
-        const peer = this.peer = new Peer(PREFIX + this.code);
+        const peer = this.peer = new Peer(PREFIX + this.code, { config: { iceServers: servers } });
         peer.on('open', () => {
           if (epoch !== this.epoch) return;
-          this.isHost = true; this.hostIndex = this.me; this.locked = false;
+          this.isHost = true; this.hostIndex = this.me; this.locked = false; this.showing = false;
           this.everyone = new Set([this.me]);
           this.ids = new Map([[this.me, peer.id]]);
           this.on.roster([...this.everyone]);
@@ -135,7 +145,7 @@ export class Session {
         });
         peer.on('connection', (conn) => { if (epoch === this.epoch) this.admit(conn); });
         peer.on('call', (call) => this.receive(call));
-      };
+      });
       attempt();
     });
   }
@@ -149,9 +159,9 @@ export class Session {
   /** Connects to the room's host. `patience` keeps trying for that long when nobody answers. */
   private connect(patience: number, failed: (reason: string) => void): void {
     const epoch = ++this.epoch, until = Date.now() + patience;
-    const attempt = (): void => {
+    const attempt = (): void => void iceServers().then((servers) => {
       if (epoch !== this.epoch) return;
-      const peer = this.peer = new Peer();
+      const peer = this.peer = new Peer({ config: { iceServers: servers } });
       const again = (reason: string): void => {
         if (epoch !== this.epoch) return;
         peer.destroy();
@@ -165,14 +175,14 @@ export class Session {
         // A room whose host vanished, or a network that blocks direct links, gives no error at all:
         // the knock just goes unanswered. So it is given a time limit.
         let answered = false;
-        window.setTimeout(() => { if (!answered) again(`Nobody answered at room ${this.code}. It may have closed, or a network is blocking the connection.`); }, KNOCK);
+        window.setTimeout(() => { if (!answered) again(`Nobody answered at room ${this.code}. It may have closed, or ${hasRelay() ? 'a network is blocking the connection' : 'your network and the host\'s cannot reach each other directly'}.`); }, KNOCK);
         conn.on('open', () => { if (epoch === this.epoch) this.heard.set(-1, Date.now()); });
         conn.on('data', (d) => { if (epoch === this.epoch) { answered = true; this.heard.set(-1, Date.now()); this.fromHost(d); } });
         conn.on('close', () => { if (epoch === this.epoch) this.hostLost(); });
       });
       peer.on('call', (call) => this.receive(call));
       peer.on('error', (e) => again(e.type === 'peer-unavailable' ? `There is no room ${this.code}` : 'The connection was lost'));
-    };
+    });
     attempt();
   }
 
@@ -183,6 +193,13 @@ export class Session {
     // An answer always comes, yes or no. None at all means the two ends cannot understand each other.
     const epoch = this.epoch;
     window.setTimeout(() => { if (epoch === this.epoch && this.asked) this.fail(MISMATCH); }, 8000);
+  }
+
+  /** Host only: starts or stops the show for the whole room. */
+  setShow(on: boolean): void {
+    if (!this.isHost || this.showing === on) return;
+    this.showing = on;
+    this.send({ t: 'show', on });
   }
 
   /** Host only: whether guests may share their screens. */
@@ -289,7 +306,10 @@ export class Session {
       void conn.send({ t: 'hello', v: PROTOCOL, taken: taken() } satisfies Message);
       let mine = -1;
       conn.on('data', (d) => {
-        if (mine >= 0) { this.heard.set(mine, Date.now()); this.fromGuest(mine, d); return; }
+        // Looked up each time: a guest can change who they play at the mirror.
+        const now = mine >= 0 ? this.guestOf(conn) : -1;
+        if (now >= 0) { this.heard.set(now, Date.now()); this.fromGuest(now, d); return; }
+        if (mine >= 0) return;
         if (!isMessage(d) || d.t !== 'pick') return;
         if (d.v !== PROTOCOL) { void conn.send({ t: 'mismatch' } satisfies Message); return; }
         if (d.i >= this.castSize || this.everyone.has(d.i)) { void conn.send({ t: 'hello', v: PROTOCOL, taken: taken() } satisfies Message); return; }
@@ -299,7 +319,7 @@ export class Session {
         this.links.set(mine, conn);
         this.heard.set(mine, Date.now());
         this.everyone.add(mine);
-        void conn.send({ t: 'welcome', you: mine, taken: others, sharing: this.sharer, host: this.me, lock: this.locked, ids: [...this.ids] } satisfies Message);
+        void conn.send({ t: 'welcome', you: mine, taken: others, sharing: this.sharer, host: this.me, lock: this.locked, show: this.showing, ids: [...this.ids] } satisfies Message);
         this.ids.set(mine, conn.peer);
         this.relay({ t: 'join', i: mine, id: conn.peer }, mine);
         this.linkVoices();
@@ -307,8 +327,53 @@ export class Session {
         // A latecomer gets the screen that is already playing.
         if (this.stream) this.call(conn.peer, this.stream);
       });
-      conn.on('close', () => { this.atDoor.delete(conn); if (mine >= 0 && this.links.get(mine) === conn) this.dismiss(mine); });
+      conn.on('close', () => { this.atDoor.delete(conn); const now = this.guestOf(conn); if (now >= 0) this.dismiss(now); });
     });
+  }
+
+  /** Which guest the browser on this link plays, or -1. */
+  private guestOf(conn: DataConnection): number {
+    for (const [i, c] of this.links) if (c === conn) return i;
+    return -1;
+  }
+
+  /** Asks to play guest `to` from now on. The answer arrives as `swapped`. */
+  change(to: number): void {
+    if (!this.online || this.me < 0) return;
+    if (this.isHost) this.grant(this.me, to);
+    else this.send({ t: 'swap', from: this.me, to });
+  }
+
+  /** Host: lets guest `from` become `to` if nobody plays `to`, and tells the whole room. */
+  private grant(from: number, to: number): void {
+    if (to >= this.castSize || to === from || this.everyone.has(to) || !this.everyone.has(from)) {
+      if (from === this.me) this.on.swapped(from, from);
+      else void this.links.get(from)?.send({ t: 'swap', from, to: from } satisfies Message);
+      return;
+    }
+    const m = { t: 'swap', from, to } satisfies Message;
+    for (const conn of [...this.links.values(), ...this.atDoor]) if (conn.open) void conn.send(m);
+    this.rename(from, to);
+  }
+
+  /** Everything kept by guest number moves from `from` to `to`: the same person, the same links, a new face. */
+  private rename(from: number, to: number): void {
+    const move = <T>(map: Map<number, T>): void => {
+      const v = map.get(from);
+      if (v === undefined) return;
+      map.delete(from); map.set(to, v);
+    };
+    move(this.links); move(this.heard); move(this.ids); move(this.voices);
+    if (this.everyone.delete(from)) this.everyone.add(to);
+    if (this.sharer === from) this.sharer = to;
+    if (this.hostIndex === from) this.hostIndex = to;
+    const wasMe = this.me === from;
+    if (wasMe) this.me = to;
+    if (this.me >= 0) {
+      this.on.swapped(from, to);
+      this.on.roster([...this.everyone]);
+      this.on.changed();
+    } else if (!this.returning) this.on.door([...this.everyone], false);
   }
 
   private dismiss(i: number): void {
@@ -327,6 +392,7 @@ export class Session {
     // A guest speaks only for the guest they were given.
     if (data.t === 'state' && data.s.i === i) { this.on.state(data.s); this.relay(data, i); }
     else if (data.t === 'chat' && data.by === i) { this.on.chat(i, data.text); this.relay(data, i); }
+    else if (data.t === 'swap' && data.from === i) this.grant(i, data.to);
     else if (data.t === 'share' && data.by === i) {
       if (data.on && this.locked) void this.links.get(i)?.send({ t: 'share', on: false, by: i } satisfies Message);
       else if (data.on) { this.sharer = i; this.relay(data, i); }
@@ -367,6 +433,7 @@ export class Session {
       this.ids = new Map(data.ids);
       this.on.note('');
       this.on.assigned(data.you);
+      this.on.show(data.show);
       this.on.roster([...this.everyone]);
       this.on.changed();
       this.linkVoices();
@@ -378,6 +445,13 @@ export class Session {
       this.linkVoices();
       if (this.me >= 0) this.on.roster([...this.everyone]);
       else if (!this.returning) this.on.door([...this.everyone], false);
+    } else if (data.t === 'swap') {
+      if (data.to === data.from) this.on.swapped(data.from, data.from); else this.rename(data.from, data.to);
+    } else if (data.t === 'show') { this.on.show(data.on); }
+    else if (data.t === 'handover') {
+      // Remembered, not acted on: the old host still holds the room's name for a moment.
+      // When its link closes, this is who everyone turns to.
+      this.heir = data.to;
     } else if (data.t === 'lock') { this.locked = data.on; this.on.changed(); }
     else if (data.t === 'share' && !data.on) {
       this.endCalls();
@@ -390,8 +464,30 @@ export class Session {
   private hostLost(): void {
     if (this.isHost || !this.peer) return;
     if (this.me < 0) { this.fail('The host left'); return; }
+    if (this.heir >= 0 && this.everyone.has(this.heir)) this.rehome([this.heir, ...successors(this.everyone, this.heir)], 'Changing host');
+    else this.rehome(successors(this.everyone, this.hostIndex), 'The host left · finding a new host');
+  }
+
+  /** Host only: hands the room to guest `to`. Everyone, this browser included, walks back in under them. */
+  giveHost(to: number): void {
+    if (!this.isHost || !this.peer || to === this.me || !this.links.has(to)) return;
+    this.send({ t: 'handover', to });
+    const line = [to, ...successors(this.everyone, to)], epoch = this.epoch;
+    // A moment for the word to go out before this browser lets go of the room's name.
+    window.setTimeout(() => { if (epoch === this.epoch && this.isHost) this.rehome(line, 'Changing host'); }, 400);
+  }
+
+  /**
+   * The room moves to a new host. `line` is who reopens it, in order: the first
+   * takes the room's name, everyone else walks back in as the guest they were.
+   */
+  private rehome(line: number[], note: string): void {
+    if (!this.peer) return;
     const me = this.me, wasSharing = this.sharer === me;
-    const line = successors(this.everyone, this.hostIndex);
+    this.isHost = false;
+    this.heir = -1;
+    this.asked = false;
+    this.atDoor.clear();
     this.epoch++;
     this.endCalls();
     this.endVoices();
@@ -403,7 +499,7 @@ export class Session {
     if (wasSharing) this.on.unshare();
     this.everyone = new Set([me]);
     this.on.roster([me]);
-    this.on.note('The host left · finding a new host');
+    this.on.note(note);
     this.returning = true;
     const next = (k: number): void => {
       if (k >= line.length) { this.fail('The room closed'); return; }

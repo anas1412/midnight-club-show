@@ -1,6 +1,7 @@
-import { DoubleSide, Group, MeshStandardMaterial, RingGeometry, TorusGeometry } from 'three';
+import { DoubleSide, MeshStandardMaterial, RingGeometry, TorusGeometry } from 'three';
 import { add } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
+import { brow, oval, seat, type Brow } from './hats';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim, type V3 } from '../sdf';
 import type { CharacterSpec, GarmentSpec } from '../spec';
@@ -64,26 +65,23 @@ function garments(): GarmentSpec[] {
     { name: 'trousers', prims: trousers, color: SLATE, carve: (_x, y) => Math.min(y - 0.095, 0.64 - y) },
     { name: 'shirt', prims: shirt, color: SHIRT, stripe: STRIPE, carve: (_x, y) => y - 0.58 },
     {
-      name: 'waistcoat', prims: waistcoat, color: BLACK,
+      name: 'waistcoat', buttons: { count: 4, color: 0xd8d2c8 }, drape: 0.08, prims: waistcoat, color: BLACK,
       carve: (x, y, z) => Math.min(ball(x, y, z, [0, 0.9, 0.16], [0.06, 0.14, 0.1]), ball(x, y, z, [0, 0.96, 0], [0.105, 0.06, 0.105]), y - 0.555),
     },
   ];
 }
 
 /** Green eyeshade, sleeve garters, nose, whiskers and fingers. */
-function dress(rig: Rig, mats: Materials): void {
+function dress(rig: Rig, mats: Materials, fit: Brow): void {
   const head = rig.bone('head'), h = rig.rest('head');
-  const shade = new Group();
-  shade.position.set(0, 1.224 - h.y, 0.02 - h.z);
-  // Tipped back: the band rides high on the forehead and the brim stays clear of the eyes.
-  shade.rotation.x = -0.17;
-  const band = add(shade, new TorusGeometry(0.156, 0.007, 8, 40), mats.bakelite, { rx: Math.PI / 2 });
-  band.scale.set(1, 0.9, 1);
+  // The band hugs the head all the way round; the brim stays clear of the eyes.
+  const shade = seat(head, h, fit);
+  shade.rotation.x = -0.13;
+  oval(shade, fit, [[1, -0.011], [1.03, -0.013], [1.045, 0], [1.03, 0.013], [1, 0.011]], mats.bakelite, 0.004);
   const visor = new MeshStandardMaterial({ color: 0x1c8a52, roughness: 0.35, transparent: true, opacity: 0.82, side: DoubleSide, emissive: 0x0a3a20 });
-  const brim = add(shade, new RingGeometry(0.15, 0.25, 40, 1, Math.PI * 0.14, Math.PI * 0.72), visor, { rx: Math.PI / 2 + 0.27, z: 0.005, cast: false });
-  brim.scale.set(1, 0.9, 1);
+  const brim = add(shade, new RingGeometry(1.02, 1.62, 40, 1, Math.PI * 0.14, Math.PI * 0.72), visor, { rx: Math.PI / 2 + 0.16, z: 0.005, cast: false });
+  brim.scale.set(fit.rx, fit.rz, 1);
   brim.userData.noAO = true;
-  head.add(shade);
   nose(rig, [0, 1.106, 0.262], 0.02, 0x120c0a);
   whiskers(rig, [0.045, 1.095, 0.215], 0.1);
 
@@ -99,10 +97,11 @@ function dress(rig: Rig, mats: Materials): void {
 }
 
 export function raccoon(): CharacterSpec {
+  const prims = body(), fit = brow(prims, 1.212);
   return {
     name: 'Raccoon',
     bones: bipedBones(B),
-    body: body(),
+    body: prims,
     garments: garments(),
     furLength: 0.03,
     eyes: [
@@ -113,6 +112,6 @@ export function raccoon(): CharacterSpec {
     legs: { thigh: B.hipY - B.kneeY, shin: B.kneeY - B.ankleY, ankle: B.ankleY, hipWidth: B.hipX },
     seatRise: 0.095,
     tailBones: TAIL.length - 1,
-    dress,
+    dress: (rig, mats) => dress(rig, mats, fit),
   };
 }

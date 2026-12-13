@@ -5,7 +5,7 @@ import type { Materials } from '../render/materials/library';
 import { mergeStatic } from '../render/merge';
 import type { Quality } from '../render/quality';
 import { boxAt, overlaps, type Bounds, type Box } from './colliders';
-import { FIXTURES, LAYOUT } from './layout';
+import { FIXTURES, LAYOUT, MIRROR } from './layout';
 import { PALETTE, type Prop } from './prop';
 import { bookshelf } from './props/bookshelf';
 import { armchair, wingback } from './props/chairs';
@@ -13,6 +13,7 @@ import { door, nightWindow, portrait, projector, type ProjectorProp } from './pr
 import { futon } from './props/futon';
 import { gramophone, type GramophoneProp } from './props/gramophone';
 import { lamp, type LampProp } from './props/lamp';
+import { pierGlass, type MirrorProp } from './props/mirror';
 import { phoneTable } from './props/phone';
 import { tv, type TvProp } from './props/tv';
 
@@ -23,6 +24,7 @@ export interface Room {
   boxes: Box[];
   seats: Seat[];
   lamps: LampProp[];
+  mirror: MirrorProp;
   gramophone: GramophoneProp;
   tv: TvProp;
   projector: ProjectorProp;
@@ -82,7 +84,8 @@ export function buildRoom(mats: Materials, quality: Quality): Room {
 
   const lamps = [lamp(mats, quality.shadowSize), lamp(mats, quality.shadowSize)];
   const gram = gramophone(mats), set = tv(mats), proj = projector(mats);
-  const room: Room = { group, boxes: [], seats: [], lamps, gramophone: gram, tv: set, projector: proj, fill };
+  const mirror = pierGlass(mats, quality.mirror);
+  const room: Room = { group, boxes: [], seats: [], lamps, mirror, gramophone: gram, tv: set, projector: proj, fill };
 
   const make: Record<string, () => Prop> = {
     futon: () => futon(mats), wingback: () => wingback(mats), armchair: () => armchair(mats),
@@ -98,7 +101,8 @@ export function buildRoom(mats: Materials, quality: Quality): Room {
   const win = nightWindow(mats, Math.PI / 2);
   win.position.set(-W, 1.75, -1.3); win.rotation.y = Math.PI / 2;
   proj.object.position.set(0, 2.42, D); proj.object.rotation.y = Math.PI;
-  group.add(d, win, proj.object);
+  mirror.object.position.set(MIRROR.x, 0, MIRROR.z); mirror.object.rotation.y = Math.PI;
+  group.add(d, win, proj.object, mirror.object);
 
   const hang: [number, number, number, number][] = [[-W, 1.7, 1.55, Math.PI / 2], [-W, 2.0, 2.3, Math.PI / 2], [-W, 1.65, 3.05, Math.PI / 2], [W, 1.75, 0.55, -Math.PI / 2], [W, 2.02, 3.0, -Math.PI / 2], [2.6, 1.85, D, Math.PI]];
   hang.forEach(([x, y, z, yaw], i) => {

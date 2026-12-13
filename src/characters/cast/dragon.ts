@@ -1,6 +1,7 @@
 import { CatmullRomCurve3, ConeGeometry, CylinderGeometry, DoubleSide, Group, MeshPhysicalMaterial, MeshStandardMaterial, Shape, ShapeGeometry, SphereGeometry, TubeGeometry, Vector3, type BufferGeometry } from 'three';
-import { add, turned } from '../../render/geometry';
+import { add } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
+import { brow, oval, seat, type Brow } from './hats';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim, type V3 } from '../sdf';
 import type { CharacterSpec, GarmentSpec } from '../spec';
@@ -65,7 +66,7 @@ function garments(): GarmentSpec[] {
     { name: 'trousers', prims: trousers, color: CHARCOAL, carve: (_x, y) => Math.min(y - 0.105, 0.73 - y) },
     { name: 'shirt', prims: shirt, color: WHITE, carve: (_x, y) => y - 0.66 },
     {
-      name: 'tailcoat', prims: coat, color: BLACK,
+      name: 'tailcoat', buttons: { count: 2, color: 0x2c2c34 }, drape: 0.18, prims: coat, color: BLACK,
       // Open V at the chest, neck hole, and a front cut away below the waist so only the tails remain.
       carve: (x, y, z) => Math.min(ball(x, y, z, [0, 1.0, 0.15], [0.062, 0.18, 0.1]), ball(x, y, z, [0, 1.11, 0], [0.1, 0.075, 0.1]), Math.max(y - 0.685, 0.02 - z), y - 0.4),
     },
@@ -88,19 +89,18 @@ function hornGeometry(points: V3[], radius: number): BufferGeometry {
 }
 
 /** Horns, top hat, wings, back spines, tail spade, white tie and fingers. */
-function dress(rig: Rig, mats: Materials): void {
+function dress(rig: Rig, mats: Materials, fit: Brow): void {
   const head = rig.bone('head'), h = rig.rest('head');
   const bone = new MeshPhysicalMaterial({ color: IVORY, roughness: 0.4, clearcoat: 0.3 });
   for (const side of [1, -1]) {
-    add(head, hornGeometry([[side * 0.085, 1.35 - h.y, -0.03 - h.z], [side * 0.125, 1.43 - h.y, -0.08 - h.z], [side * 0.15, 1.5 - h.y, -0.17 - h.z], [side * 0.145, 1.53 - h.y, -0.26 - h.z]], 0.03), bone);
+    add(head, hornGeometry([[side * 0.115, 1.3 - h.y, -0.05 - h.z], [side * 0.2, 1.35 - h.y, -0.11 - h.z], [side * 0.225, 1.45 - h.y, -0.2 - h.z], [side * 0.21, 1.51 - h.y, -0.29 - h.z]], 0.03), bone);
   }
   const felt = mats.felt(0x121117);
-  const hat = new Group();
-  hat.position.set(0, 1.385 - h.y, 0.02 - h.z);
-  hat.rotation.set(0.06, 0, -0.07);
-  add(hat, turned([[0.07, 0.01], [0.118, 0], [0.123, 0.007], [0.118, 0.014], [0.072, 0.014], [0.07, 0.15], [0.076, 0.158], [0, 0.158]], 36), felt);
-  add(hat, new CylinderGeometry(0.0725, 0.0735, 0.028, 36, 1, true), mats.felt(PLUM), { y: 0.03 });
-  head.add(hat);
+  // The horns grow from the sides of the head and sweep back, clear of the brim.
+  const hat = seat(head, h, fit);
+  hat.rotation.set(0.04, 0, -0.05);
+  oval(hat, fit, [[1, 0], [1.28, -0.003], [1.35, 0.006], [1.32, 0.017], [1.03, 0.012], [1, 0.17], [1.07, 0.182], [0, 0.182]], felt);
+  oval(hat, fit, [[1.03, 0.014], [1.01, 0.05]], mats.felt(PLUM));
   const dark = new MeshStandardMaterial({ color: 0x1e1230, roughness: 0.6 });
   for (const side of [1, -1]) add(head, new SphereGeometry(0.006, 8, 6), dark, { x: side * 0.036, y: 1.296 - h.y, z: 0.326 - h.z, cast: false });
 
@@ -163,10 +163,11 @@ function dress(rig: Rig, mats: Materials): void {
 }
 
 export function dragon(): CharacterSpec {
+  const prims = body(), fit = brow(prims, 1.35);
   return {
     name: 'Dragon',
     bones: bipedBones(B),
-    body: body(),
+    body: prims,
     garments: garments(),
     furLength: 0,
     scales: 58,
@@ -179,6 +180,6 @@ export function dragon(): CharacterSpec {
     seatRise: 0.1,
     tailBones: TAIL.length - 1,
     tailSeat: 0.4,
-    dress,
+    dress: (rig, mats) => dress(rig, mats, fit),
   };
 }

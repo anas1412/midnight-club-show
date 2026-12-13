@@ -1,7 +1,11 @@
 :root { --paper: #ede0c4; --brass: #c9a24b; --soot: #1b1410; --amber: #ffb868; }
 html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-canvas#game { display: block; width: 100vw; height: 100vh; outline: none; }
-.hud { position: fixed; inset: 0; pointer-events: none; color: var(--paper); font-family: Georgia, 'Times New Roman', serif; user-select: none; }
+canvas#game { display: block; width: 100vw; height: 100vh; outline: none; position: relative; z-index: 1; }
+/* The television's picture: behind the canvas, seen through the window in the set's screen. */
+.tube { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; display: none; }
+.tube.on { display: block; }
+.tube iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; }
+.hud { position: fixed; inset: 0; z-index: 3; pointer-events: none; color: var(--paper); font-family: Georgia, 'Times New Roman', serif; user-select: none; }
 .icon { display: inline-flex; width: 1.25em; height: 1.25em; }
 .icon svg { width: 100%; height: 100%; fill: currentColor; }
 
@@ -50,7 +54,7 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; }
 .hud.watching:not([data-state='title']) .net.on { opacity: 0; }
 
 /* Watching: the film itself over the whole window, in its own colours. */
-.theatre { position: fixed; inset: 0; background: #000; display: none; pointer-events: none; }
+.theatre { position: fixed; inset: 0; z-index: 2; background: #000; display: none; pointer-events: none; }
 .theatre.on { display: block; }
 .theatre > * { width: 100%; height: 100%; object-fit: contain; display: block; }
 
@@ -74,6 +78,7 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; }
 .menu-link { font: 400 .8em Consolas, monospace; opacity: .75; user-select: text; }
 .menu-note { min-height: 1.4em; margin-top: .7em; font: italic 400 .95em Georgia, serif; color: var(--amber); }
 .paused-invite { font-size: .3em; margin-top: 1.6em; }
+.paused-leave { margin-top: .9em; }
 .hud[data-state='paused'] .paused-invite { pointer-events: auto; }
 
 /* Sound: a mute button and a slider on the pause screen. */
@@ -106,4 +111,21 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; }
 .people-name { min-width: 11em; text-transform: uppercase; color: var(--paper); transition: color .15s; }
 .people-row.speaking .people-name { color: var(--amber); }
 .people-row .sound-mute { font-size: 1em; }
+.people-give { font-size: 1em; letter-spacing: .16em; margin-left: .6em; color: var(--brass); }
+.people-give:hover, .people-give:focus-visible { letter-spacing: .16em; }
 .strip-item.live .icon { color: #ff6a55; }
+
+/* In a shared room only the host runs the show, so only the host is shown its key. */
+.hud.online:not(.hosting) .host-only { display: none; }
+
+/* At the dressing mirror. */
+.dress { position: absolute; left: 50%; bottom: 4%; transform: translateX(-50%); display: grid; justify-items: center; gap: .5em; font-size: clamp(14px, 1.3vw, 20px); opacity: 0; transition: opacity .2s; text-shadow: 0 2px 10px #000, 0 0 3px #000; }
+.hud.dressing[data-state='room'] .dress { opacity: 1; }
+.hud.dressing .strip, .hud.dressing .prompt { opacity: 0; }
+.dress-label { font-style: italic; color: var(--amber); letter-spacing: .04em; }
+.dress-row { display: flex; align-items: center; gap: .9em; }
+.dress-name { font: 700 2.1em/1.1 Georgia, serif; min-width: 5.2em; text-align: center; }
+.dress-keys { display: flex; align-items: center; gap: .55em; margin-top: .2em; }
+.dress-keys .strip-label { margin-right: 1.1em; }
+.dress-keys .strip-label:last-child { margin-right: 0; }
+.dress-note { min-height: 1.3em; font-style: italic; color: var(--amber); }

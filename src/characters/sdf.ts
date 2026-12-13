@@ -81,6 +81,24 @@ export function ellipsoid(name: string, bone: string, c: V3, r: V3, o: PrimOptio
   };
 }
 
+/**
+ * The same shape as cloth hangs from it: below any point of the shape the cloth
+ * falls straight down for `reach` metres instead of following the shape back in,
+ * drawing in by `taper` metres for every metre it falls.
+ */
+export function hung(p: Prim, reach: number, taper = 0): Prim {
+  const steps = Math.max(1, Math.round(reach / 0.03)), step = reach / steps;
+  return {
+    ...p,
+    min: [p.min[0], p.min[1] - reach, p.min[2]],
+    dist: (x, y, z) => {
+      let d = p.dist(x, y, z);
+      for (let i = 1; i <= steps; i++) d = Math.min(d, p.dist(x, y + i * step, z) + i * step * taper);
+      return d;
+    },
+  };
+}
+
 /** A solid made of blended shapes, optionally with regions cut away. */
 export interface Field {
   prims: Prim[];

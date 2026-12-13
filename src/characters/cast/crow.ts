@@ -1,14 +1,18 @@
-import { ConeGeometry, CylinderGeometry, Group, MeshPhysicalMaterial, SphereGeometry } from 'three';
-import { add, turned } from '../../render/geometry';
+import { ConeGeometry, MeshPhysicalMaterial } from 'three';
+import { add } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim, type V3 } from '../sdf';
 import type { CharacterSpec, GarmentSpec } from '../spec';
+import { brow, dome, oval, pressed, seat, type Brow } from './hats';
 import { ARM_DROP, along, ball, bipedBones, mirror, talons, type Build } from './build';
 
 /** The Crow: "the impresario". Sleek black feathers, wings for arms. Bowler hat, mustard waistcoat, cravat. */
 const INK = 0x2a2c3a, SLATE = 0x40455a, FACE = 0x5f6682, LEG = 0x4a4640;
 const STRIPE_GREY = 0x45464c, MUSTARD = 0xb98a2e, OXBLOOD = 0x6e1423;
+
+/** Where the hat band sits, and the room it leaves for the feathers pressed under it. */
+const BAND = 1.3, PAD = 0.006;
 
 const TAIL: V3[] = [[0, 0.6, -0.1], [0, 0.5, -0.26], [0, 0.43, -0.42]];
 const B: Build = {
@@ -72,7 +76,7 @@ function garments(): GarmentSpec[] {
   return [
     { name: 'trousers', prims: trousers, color: STRIPE_GREY, stripe: 0x9a9ba3, carve: (_x, y) => Math.min(y - 0.17, 0.72 - y) },
     {
-      name: 'waistcoat', prims: waistcoat, color: MUSTARD,
+      name: 'waistcoat', buttons: { count: 4, color: 0x1a1a1e }, drape: 0.08, prims: waistcoat, color: MUSTARD,
       carve: (x, y, z) => Math.min(ball(x, y, z, [0, 0.98, 0.17], [0.055, 0.15, 0.09]), ball(x, y, z, [0, 1.07, 0], [0.1, 0.07, 0.1]), y - 0.66),
     },
     { name: 'cravat', prims: cravat, color: OXBLOOD },
@@ -80,16 +84,14 @@ function garments(): GarmentSpec[] {
 }
 
 /** Bowler hat and beak. */
-function dress(rig: Rig, mats: Materials): void {
+function dress(rig: Rig, mats: Materials, fit: Brow): void {
   const head = rig.bone('head'), h = rig.rest('head');
   const felt = mats.felt(0x5b5854);
-  const hat = new Group();
-  hat.position.set(0, 1.318 - h.y, 0.015 - h.z);
-  hat.rotation.set(-0.08, 0, 0.1);
-  add(hat, new SphereGeometry(0.092, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), felt).scale.y = 0.9;
-  add(hat, turned([[0.088, 0.008], [0.126, 0], [0.133, 0.008], [0.126, 0.014], [0.09, 0.012]], 36), felt);
-  add(hat, new CylinderGeometry(0.0925, 0.0935, 0.02, 32, 1, true), mats.felt(OXBLOOD), { y: 0.02 });
-  head.add(hat);
+  // A bowler the size of the head it sits on: curled brim, straight band, round crown.
+  const hat = seat(head, h, fit);
+  hat.rotation.set(-0.04, 0, 0.05);
+  oval(hat, fit, [[1, 0], [1.34, -0.003], [1.42, 0.006], [1.4, 0.019], [1.33, 0.011], [1.02, 0.012], [1.02, 0.046], ...dome(1.02, 0.046, 0.068)], felt, PAD);
+  oval(hat, fit, [[1.028, 0.013], [1.028, 0.04]], mats.felt(OXBLOOD), PAD);
 
   const horn = new MeshPhysicalMaterial({ color: 0x16161b, roughness: 0.28, clearcoat: 0.7, clearcoatRoughness: 0.2, envMapIntensity: 5 });
   const upper = add(head, new ConeGeometry(0.055, 0.21, 24), horn, { y: 1.186 - h.y, z: 0.262 - h.z, rx: Math.PI / 2 + 0.1 });
@@ -100,12 +102,13 @@ function dress(rig: Rig, mats: Materials): void {
 }
 
 export function crow(): CharacterSpec {
+  const prims = body(), fit = brow(prims, BAND);
   return {
     name: 'Crow',
     bones: bipedBones(B),
-    body: body(),
+    body: prims,
     garments: garments(),
-    furMask: (x, y, z) => ball(x, y, z, [0, 1.34, 0.015], [0.097, 0.052, 0.097]),
+    furMask: pressed(fit, fit.rx * 0.42),
     furLength: 0.02,
     eyes: [
       { pos: [0.07, 1.25, 0.125], radius: 0.028, iris: 0xd9d3ad, yaw: 0.45 },
@@ -116,6 +119,6 @@ export function crow(): CharacterSpec {
     seatRise: 0.1,
     tailBones: 1,
     tailSeat: 0.5,
-    dress,
+    dress: (rig, mats) => dress(rig, mats, fit),
   };
 }

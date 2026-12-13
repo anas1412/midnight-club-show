@@ -1,4 +1,4 @@
-import { HalfFloatType, ShaderMaterial, Vector2, WebGLRenderTarget, type Camera, type Object3D, type Scene, type WebGLRenderer } from 'three';
+import { CustomBlending, HalfFloatType, OneFactor, ShaderMaterial, ZeroFactor, Vector2, WebGLRenderTarget, type Camera, type Object3D, type Scene, type WebGLRenderer } from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -17,7 +17,8 @@ const GradeShader = {
     uniform sampler2D tDiffuse; uniform float time, aspect, amount, fade; varying vec2 vUv;
     float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     void main() {
-      vec3 col = texture2D(tDiffuse, vUv).rgb;
+      vec4 src = texture2D(tDiffuse, vUv);
+      vec3 col = src.rgb;
       vec2 c = vUv - 0.5; float r2 = dot(c, c);
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       // Warm the highlights and cool the shadows a touch, like old print stock.
@@ -26,7 +27,9 @@ const GradeShader = {
       col *= 1.0 - smoothstep(0.18, 0.8, r2) * 0.42 * amount;
       float g = hash(floor(vUv * vec2(aspect, 1.0) * 720.0) + floor(time * 24.0));
       col += (g - 0.5) * 0.028 * amount * (0.4 + l);
-      gl_FragColor = vec4(col * fade, 1.0);
+      // Where the scene left a window (the television's screen) nothing is drawn, grain included.
+      float solid = clamp(src.a, 0.0, 1.0);
+      gl_FragColor = vec4(col * fade * solid, 1.0 - (1.0 - solid) * fade);
     }`,
 };
 
@@ -114,6 +117,12 @@ export class Post {
     }
     if (quality.bloom) {
       this.bloom = new UnrealBloomPass(new Vector2(size.x, size.y), 0.32, 0.7, 1.0);
+      // Glow is added to the colour only. Left as it comes, it would also fill in the window
+      // the television's picture is seen through.
+      const blend = this.bloom.blendMaterial;
+      blend.blending = CustomBlending;
+      blend.blendSrc = OneFactor; blend.blendDst = OneFactor;
+      blend.blendSrcAlpha = ZeroFactor; blend.blendDstAlpha = OneFactor;
       this.composer.addPass(this.bloom);
     }
     this.grade = new ShaderPass(GradeShader);

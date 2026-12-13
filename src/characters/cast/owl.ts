@@ -69,7 +69,7 @@ function garments(): GarmentSpec[] {
     { name: 'trousers', prims: trousers, color: UMBER, carve: (_x, y) => Math.min(y - 0.145, 0.63 - y) },
     { name: 'shirt', prims: shirt, color: SHIRT, carve: (_x, y) => y - 0.57 },
     {
-      name: 'jacket', prims: jacket, color: TWEED, stripe: FLECK,
+      name: 'jacket', buttons: { count: 2, color: 0x4a3320 }, drape: 0.16, prims: jacket, color: TWEED, stripe: FLECK,
       carve: (x, y, z) => Math.min(ball(x, y, z, [0, 0.88, 0.18], [0.065, 0.17, 0.12]), ball(x, y, z, [0, 0.97, 0], [0.13, 0.065, 0.13]), y - 0.52),
     },
   ];

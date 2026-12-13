@@ -16,14 +16,14 @@ import { qualityFor } from './render/quality';
 import { applyEnvironment, createRenderer, gpuName } from './render/renderer';
 import { SCREEN, showScreen } from './show/screen';
 import { ScreenShare } from './show/share';
-import { position as tunePosition, TvMusic } from './show/music';
+import { loudnessAt, Tube } from './show/tube';
 import { Chat } from './ui/chat';
 import { Voice } from './net/voice';
 import { inviteLink, Session } from './net/session';
 import { validCode, type GuestState } from './net/protocol';
 import { Hud } from './ui/hud';
 import './ui/hud.css';
-import { LAYOUT, STANDING } from './world/layout';
+import { LAYOUT, MIRROR, STANDING } from './world/layout';
 import { buildRoom, ROOM } from './world/room';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -74,14 +74,57 @@ const choose = (i: number): void => {
   attend();
 };
 /** Only guests somebody is playing are in the room: you, and whoever has joined. */
-const attend = (): void => players.forEach((p, i) => p.setPresent(p === player || taken.has(i)));
+const attend = (): void => players.forEach((p, i) => p.setPresent(p === player || (taken.has(i) && i !== dressing?.from)));
 const showPick = (): void => hud.menu.show({ step: 'pick', name: player.character.name, go: mode === 'host' ? 'Open the room' : 'Step inside' });
 /** The nearest guest nobody else plays, starting at `from` and stepping `by`. */
 const free = (from: number, by: number): number => {
   for (let n = 0, i = from; n < players.length; n++, i = (i + by + players.length) % players.length) if (!taken.has(i)) return i;
   return -1;
 };
-const stepInside = (): void => { hud.menu.say(''); music.start(); state.go('room'); input.lock(); };
+
+// The dressing mirror by the door: stand before it and turn through the guests nobody else plays.
+// `from` is who you were when you stepped up; the room is told only once you choose to wear another.
+let dressing: { from: number; asked: boolean } | null = null;
+/** Becomes guest `i` on the spot, without moving. */
+const wear = (i: number): void => {
+  const was = player;
+  if (players[i] === was) return;
+  players[i].standAt(was.x, was.z, was.yaw);
+  choose(i);
+};
+const showDressing = (note = ''): void => hud.setDressing(player.character.name, note);
+const stopDressing = (): void => { dressing = null; hud.setDressing(null); attend(); };
+const atMirror = (): boolean => !player.seat && Math.hypot(player.x - MIRROR.x, player.z - MIRROR.standZ) < MIRROR.reach;
+const startDressing = (): void => {
+  dressing = { from: players.indexOf(player), asked: false };
+  player.standAt(MIRROR.x, MIRROR.standZ, 0);
+  player.takeControl();
+  showDressing();
+};
+const turnDressing = (by: -1 | 1): void => {
+  if (!dressing || dressing.asked) return;
+  const n = players.length, from = dressing.from;
+  for (let k = 1, i = players.indexOf(player); k <= n; k++) {
+    i = (i + by + n) % n;
+    if (i === from || !taken.has(i)) { wear(i); break; }
+  }
+  showDressing();
+};
+const confirmDressing = (): void => {
+  if (!dressing || dressing.asked) return;
+  const to = players.indexOf(player);
+  if (to === dressing.from || !session.online) { stopDressing(); return; }
+  // In a shared room the host says yes or no, so two people never end up as one guest.
+  dressing.asked = true;
+  showDressing('One moment');
+  session.change(to);
+};
+const cancelDressing = (): void => {
+  if (!dressing) return;
+  wear(dressing.from);
+  stopDressing();
+};
+const stepInside = (): void => { hud.menu.say(''); state.go('room'); input.lock(); };
 const copyLink = (): void => {
   if (!session.code) return;
   void navigator.clipboard.writeText(inviteLink(session.code)).then(
@@ -119,6 +162,25 @@ const hud = new Hud(document.body, input.bindings, {
   },
   copyLink,
   enter: stepInside,
+  giveHost: (i) => session.giveHost(i),
+  leave: () => {
+    // Out of the room and back to the home screen. In a shared room the others stay;
+    // if this was the host, the next guest in line takes the room over.
+    cancelDressing();
+    if (share.active) share.stop();
+    showOn = false; leanIn = false;
+    if (session.online) session.close();
+    hud.setOnline(false); hud.setHost(false, false); hud.setNet('');
+    voice.detachAll();
+    taken.clear();
+    for (const p of players) p.setPresent(false);
+    attend();
+    listPeople();
+    input.unlock();
+    state.go('title');
+    hud.menu.say('');
+    home();
+  },
   back: () => { if (session.online) session.close(); hud.setOnline(false); hud.setHost(false, false); hud.setNet(''); taken.clear(); attend(); hud.menu.say(''); home(); },
 }, (volume, muted) => {
   settings.volume = volume; settings.muted = muted;
@@ -137,7 +199,7 @@ voice.onTrack = (track) => session.swapVoice(track);
 const voiceOf = (i: number): { volume: number; muted: boolean } => settings.voices[players[i].character.name] ?? { volume: 1, muted: false };
 /** Starts sound for a shared room. Called from the click that hosts or joins. */
 const armVoice = (): void => { voice.arm(); session.setVoice(voice.out); };
-const listPeople = (): void => hud.people.show(session.online && session.me >= 0 ? [...taken].sort((a, b) => a - b).map((i) => ({ i, name: players[i].character.name, host: i === session.hostIndex, you: players[i] === player, ...voiceOf(i) })) : []);
+const listPeople = (): void => hud.people.show(session.online && session.me >= 0 ? [...taken].sort((a, b) => a - b).map((i) => ({ i, name: players[i].character.name, host: i === session.hostIndex, you: players[i] === player, ...voiceOf(i) })) : [], session.isHost);
 const state = new StateMachine('title');
 hud.setState('title');
 
@@ -153,6 +215,7 @@ const share = new ScreenShare();
 share.onChange = (active) => {
   screen.setSource(active ? share : null);
   showOn = active;
+  session.setShow(showOn);
   if (share.own && share.source) session.startShare(share.source);
   else if (!active) session.stopShare();
 };
@@ -194,10 +257,26 @@ const session = new Session(players.length, {
     netLine();
     listPeople();
   },
+  show: (on) => { showOn = on || share.active; },
+  swapped: (from, to) => {
+    if (dressing?.asked && from === dressing.from) {
+      if (to === from) { dressing.asked = false; wear(from); showDressing('Someone just took that guest'); }
+      else stopDressing();
+      return;
+    }
+    if (to === from) return;
+    // Someone else changed: the new guest stands where the old one stood, with the same voice.
+    players[to].standAt(players[from].x, players[from].z, players[from].yaw);
+    voice.move(from, to);
+    voice.set(to, voiceOf(to));
+    // If that was the guest being tried on at the mirror, step on to the next one.
+    if (dressing && players[to] === player) { taken.add(to); turnDressing(1); }
+  },
   voice: (i, stream) => { if (stream) voice.attach(i, stream, voiceOf(i)); else voice.detach(i); },
   chat: (by, text) => chat.add(players[by]?.character.name ?? 'Guest', text),
   unshare: () => { if (share.own) share.stop(); hud.setNet('The host ended your screen share'); },
-  changed: () => { netLine(); listPeople(); },
+  // A new host carries on with the show as this browser last saw it.
+  changed: () => { netLine(); listPeople(); session.setShow(showOn); },
   state: (s) => {
     const p = players[s.i];
     if (!p || p === player) return;
@@ -219,14 +298,17 @@ const snapshot = (): GuestState => {
   return { i: players.indexOf(player), x: player.x, z: player.z, yaw: player.yaw, seat: player.seat ? room.seats.indexOf(player.seat) : -1, speed: player.pace, gy: g.yaw, gp: g.pitch };
 };
 // A timer, not the frame loop: a browser in the background stops drawing but should still be seen.
-setInterval(() => { if (session.online && session.me >= 0) session.sendState(snapshot()); }, 66);
+// Nothing is sent while a guest is only being tried on: the room still knows you as who you were.
+setInterval(() => { if (session.online && session.me >= 0 && !dressing) session.sendState(snapshot()); }, 66);
 const roomParam = (params.get('room') ?? '').toUpperCase();
 // Chat: Enter opens the line, Enter sends it. Your own words show at once; the room gets them over the link.
 const chat = new Chat(hud.element, (text) => { chat.add(player.character.name, text); session.say(text); }, () => canvas.focus());
 // The television plays when the big screen is dark.
 const tvAt = LAYOUT.find((p) => p.prop === 'tv')!;
-const music = new TvMusic({ x: tvAt.x, y: 0.7, z: tvAt.z });
-const heading = new Vector3();
+const tube = new Tube(document.body, canvas);
+const tvCorners = room.tv.corners();
+/** 0 when the set is off, 1 when its picture is fully up. */
+let tvPower = 0;
 const applySound = (): void => { share.setSound(settings.volume, settings.muted); hud.setSound(settings.volume, settings.muted); };
 applySound();
 attend();
@@ -259,22 +341,33 @@ canvas.addEventListener('click', () => {
   if (state.current === 'paused') { state.go('room'); input.lock(); }
   else if (state.current === 'room' && !input.locked) input.lock();
   share.resume();
-  music.start();
   voice.resume();
 });
 document.addEventListener('pointerlockchange', () => {
-  if (!input.locked && state.current === 'room') state.go('paused');
+  if (!input.locked && state.current === 'room') { cancelDressing(); state.go('paused'); }
 });
 input.onAction((action) => {
   if (action === 'fullscreen') { void toggleFullscreen(); return; }
   if (action === 'pause') {
+    cancelDressing();
     if (state.current === 'room') { state.go('paused'); input.unlock(); }
     else if (state.current === 'paused') state.go('room');
     return;
   }
   if (state.current !== 'room') return;
-  if (action === 'interact') { if (!leanIn) player.interact(); }
-  else if (action === 'show') showOn = !showOn;
+  if (dressing) {
+    if (action === 'left') turnDressing(-1);
+    else if (action === 'right') turnDressing(1);
+    else if (action === 'interact') confirmDressing();
+    else if (action === 'back') cancelDressing();
+    return;
+  }
+  if (action === 'interact') { if (leanIn) return; if (atMirror()) startDressing(); else player.interact(); }
+  else if (action === 'show') {
+    // In a shared room the show is the host's to start and stop, and it starts and stops for everyone.
+    if (session.online && !session.isHost) hud.setNet('Only the host starts and stops the show');
+    else { showOn = !showOn; session.setShow(showOn); }
+  }
   else if (action === 'share') {
     if (share.own && share.active) share.stop();
     else if (!session.mayShare) hud.setNet('Only the host can share the screen in this room');
@@ -298,13 +391,15 @@ const frame = (dt: number, time: number): void => {
   room.fill.intensity = 0.015 + 0.855 * house;
   // The soft light from all around goes down with the lamps, or the room never gets dark.
   scene.environmentIntensity = 0.02 + 0.28 * house;
-  // The set shows its music programme while the screen is dark, and plain snow once the film starts.
-  const tune = tunePosition(Date.now());
-  if (settings.music && showLevel < 0.5) room.tv.programme(house * 0.5, time, 1 - tune.into);
-  else room.tv.flicker(house * 0.5);
-  music.setLevel(settings.music && state.current !== 'title' && !settings.muted ? (1 - showLevel) * settings.volume : 0);
-  camera.getWorldDirection(heading);
-  music.listen(camera.position.x, camera.position.y, camera.position.z, heading.x, heading.y, heading.z);
+  // The set plays its channel while the big screen is dark, and plain snow once the film starts.
+  // It is switched on only inside the room, after the click that let the player in: browsers keep a page silent until then.
+  const inRoom = state.current === 'room' || state.current === 'paused';
+  const live = settings.music && inRoom && showLevel < 0.5;
+  tube.setOn(settings.music && inRoom);
+  tvPower = lerp(tvPower, live ? 1 : 0, damp(live ? 3.2 : 6, dt));
+  room.tv.setPower(tvPower, time);
+  // Heard from where the guest stands, not from where the camera floats behind them.
+  tube.setVolume(live && !settings.muted ? (1 - showLevel * 2) * settings.volume * loudnessAt(Math.hypot(player.x - tvAt.x, player.z - tvAt.z)) : 0);
   room.gramophone.record.rotation.y -= dt * 3.4 * house;
   room.projector.run(showLevel, dt);
   screen.update(time, showLevel);
@@ -322,7 +417,7 @@ const frame = (dt: number, time: number): void => {
   } else if (state.current !== 'paused') {
     // Watching the film: the mouse and the walk keys do nothing until the view is left.
     const look = input.consumeLook();
-    player.still = leanIn;
+    player.still = leanIn || dressing !== null;
     if (!leanIn) view.look(look.dx, look.dy, look.wheel);
     player.update(dt);
     player.eyes(focus);
@@ -371,14 +466,17 @@ const frame = (dt: number, time: number): void => {
     camera.lookAt(...testCamera.at);
   }
 
-  const seat = state.current === 'room' && !leanIn ? player.seatInReach() : null;
+  const idle = state.current === 'room' && !leanIn && !dressing;
+  const seat = idle ? player.seatInReach() : null;
   hud.setSeated(player.seat !== null);
   hud.setWatching(lean > 0.5);
-  if (seat) hud.setPrompt('Sit', seatAt.set(seat.x, seat.y + 0.55, seat.z), camera);
+  if (idle && atMirror()) hud.setPrompt('Change guest', seatAt.set(MIRROR.x, 1.25, MIRROR.z - 0.15), camera);
+  else if (seat) hud.setPrompt('Sit', seatAt.set(seat.x, seat.y + 0.55, seat.z), camera);
   else hud.setPrompt(null, null, camera);
 
   // While the film covers the window the room is not drawn at all: the graphics card rests.
-  if (!wasBare) post.render(dt, time, 1 - 0.5 * lean, fade);
+  if (tvPower > 0.01 && !wasBare) { camera.updateMatrixWorld(); tube.place(tvCorners, camera, innerWidth, innerHeight); }
+  if (!wasBare) { room.mirror.refresh(renderer, scene, camera); post.render(dt, time, 1 - 0.5 * lean, fade); }
   if (readout) {
     const i = renderer.info;
     hud.setReadout(`${engine.frameMs.toFixed(1)} ms  ${(1000 / engine.frameMs).toFixed(0)} fps\n${i.render.calls} calls  ${(i.render.triangles / 1000).toFixed(0)}k tris\n${settings.quality}  ${renderer.domElement.width}x${renderer.domElement.height}\n${gpuName(renderer)}`);

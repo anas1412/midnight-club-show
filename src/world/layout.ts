@@ -21,7 +21,12 @@ export const LAYOUT: Placement[] = [
 export const FIXTURES = [
   // The window on the left wall, with its sill and curtains.
   { x: -4.36, z: -1.3, w: 0.28, d: 2.1, h: 2.9 },
+  // The dressing mirror's plinth, beside the door.
+  { x: -1.6, z: 3.9, w: 1.0, d: 0.2, h: 2.3 },
 ];
+
+/** The dressing mirror on the door wall, left of the door as you walk in, and where a guest stands to use it. */
+export const MIRROR = { x: -1.6, z: 4, standZ: 2.95, reach: 1.25 };
 
 /** Where each guest of the cast steps in: two rows inside the door, facing the screen. */
 export const STANDING = [

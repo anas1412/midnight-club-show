@@ -3,8 +3,9 @@ import { StateMachine } from '../src/core/state';
 import { nearestFreeSeat, standPoint, type Seat } from '../src/player/seats';
 import { boxAt, castArm, overlaps, pushApart, pushOut, type Bounds } from '../src/world/colliders';
 import { contain } from '../src/show/share';
-import { pitch, position } from '../src/show/music';
+import { loudnessAt, quadTransform } from '../src/show/tube';
 import { tidy } from '../src/ui/chat';
+import { usable } from '../src/net/relay';
 import { loudness } from '../src/net/voice';
 import { isMessage, pickFree, roomCode, successors, validCode } from '../src/net/protocol';
 import { FIXTURES, STANDING } from '../src/world/layout';
@@ -20,7 +21,7 @@ describe('room protocol', () => {
     expect(successors([4, 0, 2, 7], 0)).toEqual([2, 4, 7]);
     expect(successors([7, 2, 4, 0], 0)).toEqual([2, 4, 7]);
     expect(successors([3], 3)).toEqual([]);
-    expect(isMessage({ t: 'welcome', you: 1, taken: [0], sharing: -1, host: 0, lock: true, ids: [[0, 'abc']] })).toBe(true);
+    expect(isMessage({ t: 'welcome', you: 1, taken: [0], sharing: -1, host: 0, lock: true, show: true, ids: [[0, 'abc']] })).toBe(true);
     expect(isMessage({ t: 'lock', on: 'yes' })).toBe(false);
   });
   it('makes room codes that pass its own check', () => {
@@ -32,7 +33,7 @@ describe('room protocol', () => {
     expect(isMessage({ t: 'state', s })).toBe(true);
     expect(isMessage({ t: 'state', s: { ...s, x: Infinity } })).toBe(false);
     expect(isMessage({ t: 'state', s: { ...s, i: -1 } })).toBe(false);
-    expect(isMessage({ t: 'welcome', you: 1, taken: ['x'], sharing: -1, host: 0, lock: false, ids: [] })).toBe(false);
+    expect(isMessage({ t: 'welcome', you: 1, taken: ['x'], sharing: -1, host: 0, lock: false, show: false, ids: [] })).toBe(false);
     expect(isMessage({ t: 'hello', taken: [0, 3] })).toBe(true);
     expect(isMessage({ t: 'pick', i: 2 })).toBe(true);
     expect(isMessage({ t: 'pick', i: -1 })).toBe(false);
@@ -55,16 +56,41 @@ describe('chat and music', () => {
     expect(loudness(new Float32Array(256).fill(0.2))).toBe(1);
     expect(isMessage({ t: 'join', i: 2, id: 'abc' })).toBe(true);
     expect(isMessage({ t: 'join', i: 2 })).toBe(false);
+    expect(isMessage({ t: 'swap', from: 1, to: 4 })).toBe(true);
+    expect(isMessage({ t: 'swap', from: 1 })).toBe(false);
+    expect(isMessage({ t: 'swap', from: -1, to: 4 })).toBe(false);
   });
-  it('tunes notes to concert pitch', () => {
-    expect(pitch('A4')).toBeCloseTo(440);
-    expect(pitch('C4')).toBeCloseTo(261.63, 1);
-    expect(pitch('F#3')).toBeCloseTo(185, 0);
+  it('makes the television louder beside it than across the room', () => {
+    expect(loudnessAt(0)).toBe(1);
+    expect(loudnessAt(1)).toBe(1);
+    expect(loudnessAt(6)).toBeLessThan(0.4);
+    expect(loudnessAt(6)).toBeGreaterThan(0.2);
   });
-  it('puts every browser on the same bar of the tune', () => {
-    expect(position(0)).toEqual({ bar: 0, beat: 0, into: 0 });
-    expect(position(520 * 4).bar).toBe(1);
-    expect(position(520 * 4).beat).toBe(1);
+  it('lays the television picture over four points on screen', () => {
+    // Straight on: a plain scale and move.
+    const flat = quadTransform(640, 480, [100, 50, 420, 50, 420, 290, 100, 290]);
+    expect(flat[0]).toBeCloseTo(0.5); expect(flat[5]).toBeCloseTo(0.5);
+    expect(flat[12]).toBeCloseTo(100); expect(flat[13]).toBeCloseTo(50);
+    // At an angle: each corner of the box must land on its point.
+    const pts = [120, 80, 400, 40, 430, 300, 100, 260];
+    const m = quadTransform(640, 480, pts);
+    const at = (x: number, y: number): number[] => { const w = m[3] * x + m[7] * y + m[15]; return [(m[0] * x + m[4] * y + m[12]) / w, (m[1] * x + m[5] * y + m[13]) / w]; };
+    [[0, 0], [640, 0], [640, 480], [0, 480]].forEach(([x, y], k) => {
+      const [px, py] = at(x, y);
+      expect(px).toBeCloseTo(pts[k * 2], 3); expect(py).toBeCloseTo(pts[k * 2 + 1], 3);
+    });
+  });
+});
+
+describe('relay', () => {
+  it('accepts a proper relay pass and nothing else', () => {
+    const pass = { iceServers: [{ urls: ['stun:stun.example:3478'] }, { urls: ['turn:turn.example:3478?transport=udp', 'turns:turn.example:443?transport=tcp'], username: 'u', credential: 'c' }] };
+    expect(usable(pass)).toEqual(pass.iceServers);
+    expect(usable({ iceServers: [{ urls: 'stun:one.example' }] })).toEqual([{ urls: ['stun:one.example'] }]);
+    expect(usable({ error: 'relay not configured' })).toBeNull();
+    expect(usable({ iceServers: [{ urls: ['https://evil.example'] }] })).toBeNull();
+    expect(usable({ iceServers: [] })).toBeNull();
+    expect(usable(null)).toBeNull();
   });
 });
 

@@ -18,13 +18,14 @@ export class People {
   private root: HTMLElement;
   private rows = new Map<number, HTMLElement>();
 
-  constructor(parent: HTMLElement, private change: (i: number, volume: number, muted: boolean) => void) {
+  constructor(parent: HTMLElement, private change: (i: number, volume: number, muted: boolean) => void, private give: (i: number) => void) {
     this.root = document.createElement('div');
     this.root.className = 'people';
     parent.appendChild(this.root);
   }
 
-  show(list: Person[]): void {
+  /** `hosting`: this browser hosts the room, so each other person gets a button that hands it to them. */
+  show(list: Person[], hosting = false): void {
     this.root.replaceChildren();
     this.rows.clear();
     if (list.length < 2) return;
@@ -59,6 +60,15 @@ export class People {
         slider.addEventListener('input', () => { muted = false; paint(); this.change(p.i, Number(slider.value) / 100, false); });
         paint();
         row.append(mute, slider, value);
+        if (hosting) {
+          const make = document.createElement('button');
+          make.type = 'button'; make.className = 'menu-button people-give';
+          make.textContent = 'Make host';
+          make.ariaLabel = `Make ${p.name} the host`;
+          // Stops the click from also counting as "click to carry on".
+          make.addEventListener('click', (e) => { e.stopPropagation(); this.give(p.i); });
+          row.appendChild(make);
+        }
       }
       this.rows.set(p.i, row);
       this.root.appendChild(row);

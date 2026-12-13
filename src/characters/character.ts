@@ -1,14 +1,17 @@
-import { Group, Vector3, type Object3D } from 'three';
+import { CylinderGeometry, Group, Mesh, MeshPhysicalMaterial, Vector3, type Object3D } from 'three';
 import type { Materials } from '../render/materials/library';
 import type { Quality } from '../render/quality';
 import { Animator, type Motion } from './animator';
 import { damp } from '../core/math';
 import { buildCharacter } from './body';
-import { garmentMesh } from './clothes';
+import { bends, garmentMesh } from './clothes';
 import { buildFace } from './face';
 import { furMeshes } from './fur';
 import { Rig } from './rig';
 import type { CharacterSpec } from './spec';
+
+/** One button: a small disc with a rounded edge, lying flat along +Y until it is turned to face out. */
+const BUTTON = new CylinderGeometry(0.008, 0.0095, 0.005, 14), UP = new Vector3(0, 1, 0);
 
 /** One guest: skeleton, skin, fur, clothes and the animation that drives them. */
 export class Character {
@@ -41,7 +44,17 @@ export class Character {
     const coat = furMeshes(built.skin, built.fur, this.rig.skeleton, shells, spec.furLength, spec.scales);
     this.group.add(...coat);
     this.shells = coat.slice(1);
-    built.garments.forEach((geo, i) => this.group.add(garmentMesh(geo, spec.garments[i], this.rig.skeleton)));
+    const creases = bends(this.rig);
+    built.garments.forEach((geo, i) => this.group.add(garmentMesh(geo, spec.garments[i], this.rig.skeleton, creases)));
+    // Buttons ride on whichever part of the body they sit over.
+    for (const b of built.buttons) {
+      const bone = ['chest', 'spine', 'hips'].find((n) => b.at[1] >= this.rig.rest(n).y) ?? 'hips', rest = this.rig.rest(bone);
+      const button = new Mesh(BUTTON, new MeshPhysicalMaterial({ color: spec.garments[b.garment].buttons!.color, roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.3 }));
+      button.position.set(b.at[0] - rest.x, b.at[1] - rest.y, b.at[2] - rest.z);
+      button.quaternion.setFromUnitVectors(UP, new Vector3(...b.out));
+      button.castShadow = true;
+      this.rig.bone(bone).add(button);
+    }
     spec.dress?.(this.rig, mats);
     this.animator = new Animator(this.rig, spec, buildFace(spec, this.rig));
     const tris = (g: { index: { count: number } | null }): number => (g.index ? g.index.count / 3 : 0);

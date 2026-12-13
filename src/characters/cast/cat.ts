@@ -1,10 +1,11 @@
-import { CylinderGeometry, Group, SphereGeometry } from 'three';
+import { CylinderGeometry, SphereGeometry } from 'three';
 import { add } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
+import { perch, pressed, seat, type Brow } from './hats';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim, type V3 } from '../sdf';
 import type { CharacterSpec, GarmentSpec } from '../spec';
-import { ball, bipedBones, fingers, grow, limbs, nose, sleeves, trouserLegs, whiskers, type Build, type LimbLook, type Part } from './build';
+import { bipedBones, fingers, grow, limbs, nose, sleeves, trouserLegs, whiskers, type Build, type LimbLook, type Part } from './build';
 
 /** The Cat: "the chanteuse". Slim, with a long tail. Beret, plum roll-neck, wide cream trousers. */
 const BLUE = 0x70757f, WHITE = 0xe9e4da, PINK = 0xd49a94;
@@ -59,33 +60,33 @@ function garments(): GarmentSpec[] {
   ];
   return [
     { name: 'trousers', prims: trousers, color: CREAM, carve: (_x, y) => Math.min(y - 0.095, 0.69 - y) },
-    { name: 'sweater', prims: sweater, color: PLUM, carve: (_x, y) => y - 0.6 },
+    { name: 'sweater', drape: 0.16, prims: sweater, color: PLUM, carve: (_x, y) => y - 0.6 },
   ];
 }
 
 /** Beret, nose, whiskers and fingers. */
-function dress(rig: Rig, mats: Materials): void {
+function dress(rig: Rig, mats: Materials, fit: Brow): void {
   const head = rig.bone('head'), h = rig.rest('head');
   const felt = mats.felt(0x17151a);
-  const beret = new Group();
-  beret.position.set(-0.03, 1.283 - h.y, 0.02 - h.z);
-  beret.rotation.set(0.1, 0, 0.26);
+  // The band sits on the head; the soft top spreads wider than the band and slouches to one side.
+  const beret = seat(head, h, fit, -0.021);
+  beret.rotation.set(0.08, 0, 0.2);
   add(beret, new SphereGeometry(1, 28, 14), felt).scale.set(0.105, 0.03, 0.105);
   add(beret, new CylinderGeometry(0.074, 0.078, 0.014, 28), felt, { y: -0.018 });
   add(beret, new CylinderGeometry(0.003, 0.004, 0.02, 6), felt, { y: 0.036 });
-  head.add(beret);
   nose(rig, [0, 1.128, 0.196], 0.012, 0xc98a8a, [1.3, 0.8, 0.8]);
   whiskers(rig, [0.05, 1.105, 0.165], 0.11);
   fingers(rig, B, LOOK.handR, 0xd8d2c8);
 }
 
 export function cat(): CharacterSpec {
+  const prims = body(), fit = perch(prims, -0.03, 0.02, 0.078);
   return {
     name: 'Cat',
     bones: bipedBones(B),
-    body: body(),
+    body: prims,
     garments: garments(),
-    furMask: (x, y, z) => ball(x, y, z, [-0.03, 1.275, 0.02], [0.09, 0.035, 0.09]),
+    furMask: pressed(fit, 0.02, 0.004),
     furLength: 0.02,
     eyes: [
       { pos: [0.068, 1.175, 0.137], radius: 0.031, iris: 0xb9c44a, yaw: 0.3 },
@@ -95,6 +96,6 @@ export function cat(): CharacterSpec {
     legs: { thigh: B.hipY - B.kneeY, shin: B.kneeY - B.ankleY, ankle: B.ankleY, hipWidth: B.hipX },
     seatRise: 0.095,
     tailBones: TAIL.length - 1,
-    dress,
+    dress: (rig, mats) => dress(rig, mats, fit),
   };
 }

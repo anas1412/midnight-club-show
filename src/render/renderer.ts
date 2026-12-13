@@ -3,7 +3,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { Quality } from './quality';
 
 export function createRenderer(canvas: HTMLCanvasElement, quality: Quality): WebGLRenderer {
-  const renderer = new WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+  const renderer = new WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance' });
+  // The canvas can be seen through in one place only: the television's screen, where its picture sits behind.
+  renderer.setClearColor(0x000000, 1);
   renderer.setPixelRatio(quality.pixelRatio);
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = ACESFilmicToneMapping;
