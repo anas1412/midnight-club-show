@@ -386,7 +386,20 @@ addEventListener('keydown', (e) => { if (e.code === 'F3') { readout = !readout; 
 const leanFromQ = new Quaternion(), leanToQ = new Quaternion();
 const focus = new Vector3();
 const seatAt = new Vector3(), leanFrom = new Vector3(), leanAt = new Vector3(0, SCREEN.y, -ROOM.halfDepth);
+// Frame rate for the counter: counted over half a second, with the slowest frame in that time, which is what a stutter looks like.
+const counted = { frames: 0, since: performance.now(), last: performance.now(), worst: 0 };
+const countFrame = (): void => {
+  const now = performance.now();
+  counted.worst = Math.max(counted.worst, now - counted.last);
+  counted.last = now;
+  counted.frames++;
+  const span = now - counted.since;
+  if (span < 500) return;
+  hud.setFps((counted.frames * 1000) / span, counted.worst);
+  counted.frames = 0; counted.since = now; counted.worst = 0;
+};
 const frame = (dt: number, time: number): void => {
+  countFrame();
   fade = Math.min(1, fade + dt * 0.9);
   showLevel = lerp(showLevel, showOn ? 1 : 0, damp(2.2, dt));
   const house = 1 - showLevel * 0.985;

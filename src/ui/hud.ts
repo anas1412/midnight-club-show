@@ -39,6 +39,9 @@ export class Hud {
   private prompt: HTMLElement;
   private promptText: HTMLElement;
   private readout: HTMLElement;
+  private fps: HTMLElement;
+  private fpsRate: HTMLElement;
+  private fpsWorst: HTMLElement;
   private sitLabel: HTMLElement;
   private soundLabel: HTMLElement;
   private muteButton: HTMLButtonElement;
@@ -148,6 +151,9 @@ export class Hud {
     el('span', 'legend-label', keys).textContent = 'Step away';
     this.dressNote = el('div', 'dress-note', this.dress);
     this.readout = el('pre', 'readout', this.root);
+    this.fps = el('div', 'fps', this.root);
+    this.fpsRate = el('span', 'fps-rate', this.fps);
+    this.fpsWorst = el('span', 'fps-worst', this.fps);
     this.net = el('div', 'net', this.root);
     this.netCode = el('div', 'net-code', this.net);
     this.netDetail = el('div', 'net-detail', this.net);
@@ -282,6 +288,15 @@ export class Hud {
     this.chatItem.classList.toggle('off', !online);
     this.micItem.classList.toggle('off', !online);
     this.root.classList.toggle('online', online);
+  }
+
+  /** The frame counter: frames a second, and the slowest frame lately in milliseconds. */
+  setFps(rate: number, worstMs: number): void {
+    this.fpsRate.textContent = `${Math.round(rate)} FPS`;
+    this.fpsWorst.textContent = `slowest ${Math.round(worstMs)} ms`;
+    // Amber when frames are being missed, red when one is long enough to feel.
+    this.fps.classList.toggle('slow', rate < 55);
+    this.fps.classList.toggle('hitch', worstMs > 34);
   }
 
   setReadout(text: string | null): void {

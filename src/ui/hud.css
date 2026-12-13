@@ -61,8 +61,14 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 .readout { position: absolute; right: 12px; top: 10px; margin: 0; font: 12px/1.45 Consolas, monospace; color: #cfe8cf; background: #000a; padding: 6px 9px; display: none; }
 .readout.on { display: block; }
 
+/* Frame counter: top left corner, above the room card. */
+.fps { position: absolute; left: 2vw; top: 1.6vh; display: flex; gap: .9em; font: 700 clamp(10px, .8vw, 13px)/1 Consolas, 'Courier New', monospace; letter-spacing: .06em; color: #cfe8cf; text-shadow: 0 1px 4px #000, 0 0 2px #000; }
+.fps-worst { font-weight: 400; opacity: .75; }
+.fps.slow .fps-rate { color: var(--amber); }
+.fps.hitch .fps-worst { color: #ff6a55; opacity: 1; }
+
 /* Where you are: top left, the room's code over who is in it. */
-.net { position: absolute; left: 2vw; top: 2.6vh; opacity: 0; transition: opacity .4s; filter: drop-shadow(0 2px 6px #000c); padding-left: .8em; border-left: 2px solid var(--brass); }
+.net { position: absolute; left: 2vw; top: calc(1.6vh + 2.2em); opacity: 0; transition: opacity .4s; filter: drop-shadow(0 2px 6px #000c); padding-left: .8em; border-left: 2px solid var(--brass); }
 .hud:not([data-state='title']) .net.on { opacity: .92; }
 .hud.watching:not([data-state='title']) .net.on { opacity: 0; }
 .net-code { font: 700 clamp(15px, 1.35vw, 22px)/1.1 Georgia, serif; letter-spacing: .3em; color: var(--paper); user-select: text; }
