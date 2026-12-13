@@ -22,14 +22,13 @@ import { ScreenShare } from './show/share';
 import { CHANNELS } from './show/channels';
 import { loudnessAt, Tube } from './show/tube';
 import { loadPeer } from './net/peer-loader';
-import { announce, ANNOUNCE_EVERY, listRooms, withdraw } from './net/directory';
 import { Chat } from './ui/chat';
 import { Voice } from './net/voice';
 import { inviteLink, Session } from './net/session';
 import { validCode, type GuestState } from './net/protocol';
 import { Plates } from './ui/plates';
 import { Hud } from './ui/hud';
-import type { Listing, MenuActions, MenuStep } from './ui/menu';
+import type { MenuActions, MenuStep } from './ui/menu';
 import type { PropName } from './world/hall';
 import './ui/hud.css';
 import { buildExterior, STREET } from './world/exterior';
@@ -95,7 +94,7 @@ let post = new Post(renderer, scene, camera, quality, gpu);
 
 // What the hall's props and the pause screen do; filled in once the house is ready.
 const menuActions: MenuActions = {
-  hostAs: () => {}, join: () => {}, turn: () => {}, confirm: () => {}, copyLink: () => {}, back: () => {}, leave: () => {}, giveHost: () => {},
+  host: () => {}, join: () => {}, turn: () => {}, confirm: () => {}, copyLink: () => {}, back: () => {}, leave: () => {}, giveHost: () => {},
 };
 
 // The resolution only changes with the window: resizing rebuilds every render buffer, and doing it during play shows as a stutter.
@@ -314,12 +313,10 @@ const guest = player.character;
 const plates: Record<PropName, Plates> = {
   book: new Plates(hall.faces.book, 'book', camera, canvas, input.bindings, menuActions),
   phone: new Plates(hall.faces.phone, 'card', camera, canvas, input.bindings, menuActions),
-  board: new Plates(hall.faces.board, 'board', camera, canvas, input.bindings, menuActions),
 };
 const RESTING: Record<PropName, MenuStep> = {
   book: { step: 'rest', title: 'Guest book', hint: 'Sign it to open a room' },
   phone: { step: 'rest', title: 'Telephone', hint: 'Ring a room by its code' },
-  board: { step: 'rest', title: "Tonight's rooms", hint: 'Rooms open to all' },
 };
 for (const name of Object.keys(plates) as PropName[]) plates[name].show(RESTING[name]);
 progress(0.88, 'Warming up the projector');
@@ -554,7 +551,6 @@ const finishWalk = (): void => {
     // Out on the step, with the door shut behind: the room is let go of now, after the others saw you leave.
     shot.from.copy(camera.position); shot.at.copy(lookAt); arrival = 1;
     if (session.online) session.close();
-    keepListed();
     for (const name of Object.keys(plates) as PropName[]) plates[name].show(RESTING[name]);
     hud.setOnline(false); hud.setHost(false, false); hud.setRoom(null);
     voice.detachAll();
@@ -577,7 +573,7 @@ let calling: PropName | null = null;
 /** How far the camera has come round to the prop: 0 behind the guest, 1 facing the prop. */
 let usingView = 0;
 const propShot: Shot = { from: new Vector3(), at: new Vector3() };
-const PROP_PROMPTS: Record<PropName, string> = { book: 'Sign the guest book', phone: 'Use the telephone', board: 'Read the notice board' };
+const PROP_PROMPTS: Record<PropName, string> = { book: 'Sign the guest book', phone: 'Use the telephone' };
 const atProp = (): PropName | null => {
   if (level !== hallLevel || player.seat) return null;
   for (const name of Object.keys(PROPS) as PropName[]) {
@@ -590,8 +586,7 @@ const atProp = (): PropName | null => {
 const propStep = (name: PropName): MenuStep => {
   const invited = validCode(roomParam) ? roomParam : '';
   if (name === 'book') return session.online && session.isHost ? { step: 'invite', code: session.code, link: inviteLink(session.code) } : session.online ? { step: 'rest', title: 'Guest book', hint: `You are in room ${session.code}` } : { step: 'host' };
-  if (name === 'phone') return session.online ? { step: 'rest', title: 'Telephone', hint: `You are in room ${session.code}` } : { step: 'code', code: invited };
-  return { step: 'rooms', rooms: listings, invited };
+  return session.online ? { step: 'rest', title: 'Telephone', hint: `You are in room ${session.code}` } : { step: 'code', code: invited };
 };
 const startUsing = (name: PropName): void => {
   using = name;
@@ -603,7 +598,6 @@ const startUsing = (name: PropName): void => {
   hud.setUsing(true);
   p.say('');
   p.show(propStep(name));
-  if (name === 'board') void refreshRooms();
   // Framed square on: the plates (door-sized, scaled down to the prop) with the prop round them.
   const face = hall.faces[name];
   face.updateWorldMatrix(true, false);
@@ -628,49 +622,28 @@ const stopUsing = (): void => {
 /** Says a line on the prop in use, or on screen when no prop is. */
 const tell = (text: string): void => { if (using) plates[using].say(text); else hud.say(text); };
 
-// The open rooms on the notice board, fetched while the board is being read.
-let listings: Listing[] = [];
-const refreshRooms = async (): Promise<void> => {
-  listings = await listRooms();
-  // Redrawn only while it shows the list: during a call from the board, the call's own steps are on it.
-  if (using === 'board' && calling !== 'board') plates.board.show(propStep('board'));
-};
-setInterval(() => { if (using === 'board' && calling !== 'board') void refreshRooms(); }, 15000);
-// A room open to all stays up on the board while this browser hosts it, and comes down when it closes.
-let onBoard = '';
-const keepListed = (): void => {
-  const listed = session.online && session.isHost && session.listed && session.me >= 0;
-  if (onBoard && (!listed || onBoard !== session.code)) { withdraw(onBoard); onBoard = ''; }
-  if (!listed) return;
-  const people = Math.max(1, taken.size);
-  announce({ code: session.code, guest: players[session.me].character.name, people, full: people >= players.length });
-  onBoard = session.code;
-};
-setInterval(keepListed, ANNOUNCE_EVERY);
-addEventListener('pagehide', () => { if (onBoard) withdraw(onBoard); });
-
 const stepInside = (): void => {
   if (walk || state.current !== 'title' || step !== frame) return;
   input.lock();
   enterHouse();
-  if (validCode(roomParam)) hud.say(`You are invited to room ${roomParam}: ring it from the telephone, or find it on the notice board.`);
+  if (validCode(roomParam)) hud.say(`You are invited to room ${roomParam}: ring it from the telephone in the hall.`);
 };
 const copyLink = (): void => {
   if (!session.code) return;
   void navigator.clipboard.writeText(inviteLink(session.code)).then(() => tell('Invite link copied'), () => tell('Could not copy the link'));
 };
 Object.assign(menuActions, {
-  hostAs: (listed: boolean) => {
+  host: () => {
     if (session.online) return;
     const book = plates.book;
     armVoice();
     book.say('');
     book.show({ step: 'busy', text: 'Opening the room' });
-    session.host(players.indexOf(player), listed).then(
+    session.host(players.indexOf(player)).then(
       (code) => {
-        hud.setOnline(true); netLine(); keepListed();
+        hud.setOnline(true); netLine();
         if (using === 'book') book.show({ step: 'invite', code, link: inviteLink(code) });
-        hud.say(listed ? `Room ${code} is open, and up on the notice board` : `Room ${code} is open, by invitation`);
+        hud.say(`Room ${code} is open`);
       },
       () => { book.say('Could not open the room. Check the connection and try again.'); book.show({ step: 'host' }); },
     );
@@ -783,7 +756,7 @@ const session = new Session(players.length, {
     if (players[i] !== player) wear(i);
     player.remote = null;
     hud.setOnline(true);
-    // Through on the telephone or from the board: you are in the room, and they see you once you go up.
+    // Through on the telephone: you are in the room, and they see you once you go up.
     if (calling) {
       plates[calling].say('');
       plates[calling].show(RESTING[calling]);
@@ -793,7 +766,6 @@ const session = new Session(players.length, {
     }
   },
   closed: (reason) => {
-    keepListed();
     taken.clear();
     attend();
     if (!share.own && share.active) share.stop();
@@ -835,8 +807,8 @@ const session = new Session(players.length, {
   voice: (i, stream) => { if (stream) voice.attach(i, stream, voiceOf(i)); else voice.detach(i); },
   chat: (by, text) => chat.add(players[by]?.character.name ?? 'Guest', text),
   unshare: () => { if (share.own) share.stop(); hud.say('The host ended your screen share'); },
-  // A new host carries on with the show as this browser last saw it, and keeps the room on the board.
-  changed: () => { netLine(); listPeople(); session.setShow(showOn); keepListed(); },
+  // A new host carries on with the show as this browser last saw it.
+  changed: () => { netLine(); listPeople(); session.setShow(showOn); },
   state: (s) => {
     const p = players[s.i];
     if (!p || p === player) return;

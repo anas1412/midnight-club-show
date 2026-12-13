@@ -9,14 +9,13 @@ import type { MenuActions, MenuStep } from './menu';
  */
 type Look = 'brass' | 'main' | 'enamel' | 'paper' | 'tile' | 'small'
   | 'inkTitle' | 'ink' | 'inkSmall' | 'inkNote' | 'inkValue'
-  | 'typeTitle' | 'type' | 'typeSmall' | 'typeNote' | 'typeValue' | 'typeTile'
-  | 'noteTitle' | 'note' | 'noteSmall';
+  | 'typeTitle' | 'type' | 'typeSmall' | 'typeNote' | 'typeValue' | 'typeTile';
 
 /**
  * Each prop is lettered in its own way: the guest book is written in, by hand, on its two pages;
- * the telephone's card is typed; the notice board is paper notes pinned to the cork.
+ * the telephone's card is typed.
  */
-export type PlateStyle = 'book' | 'card' | 'board';
+export type PlateStyle = 'book' | 'card';
 
 /** What each part of a step is, so each style can make it its own way. */
 type Role = 'title' | 'choice' | 'main' | 'small' | 'info' | 'value' | 'tile';
@@ -24,13 +23,12 @@ type Role = 'title' | 'choice' | 'main' | 'small' | 'info' | 'value' | 'tile';
 const STYLES: Record<PlateStyle, Record<Role, Look>> = {
   book: { title: 'inkTitle', choice: 'ink', main: 'ink', small: 'inkSmall', info: 'inkNote', value: 'inkValue', tile: 'inkValue' },
   card: { title: 'typeTitle', choice: 'type', main: 'type', small: 'typeSmall', info: 'typeNote', value: 'typeValue', tile: 'typeTile' },
-  board: { title: 'noteTitle', choice: 'note', main: 'note', small: 'noteSmall', info: 'paper', value: 'noteTitle', tile: 'note' },
 };
 
 /** Looks with no ground of their own: the lettering lies straight on the page or card under it. */
 const BARE = new Set<Look>(['inkTitle', 'ink', 'inkSmall', 'inkNote', 'inkValue', 'typeTitle', 'type', 'typeSmall', 'typeNote', 'typeValue', 'typeTile']);
-/** Looks made of paper: a pinned slip or note. */
-const PAPER = new Set<Look>(['paper', 'noteTitle', 'note', 'noteSmall']);
+/** Looks made of paper: a pinned slip. */
+const PAPER = new Set<Look>(['paper']);
 
 interface PlateSpec {
   look: Look;
@@ -77,9 +75,6 @@ const GROUNDS: Record<Look, { top: string; bottom: string; ink: string; light: s
   typeNote: { top: '', bottom: '', ink: '#5a4632', light: '', font: TYPE, caps: false, spacing: 0 },
   typeValue: { top: '', bottom: '', ink: '#8a1c14', light: '', font: TYPE.replace('400', '700'), caps: true, spacing: 0.2 },
   typeTile: { top: '', bottom: '', ink: '#202020', light: '', font: TYPE.replace('400', '700'), caps: true, spacing: 0 },
-  noteTitle: { top: '#f3ead2', bottom: '#e6d9b8', ink: '#2a1d10', light: '', font: '700 %px Georgia, serif', caps: true, spacing: 0.14 },
-  note: { top: '#fbf5e4', bottom: '#efe4c8', ink: '#2a1d10', light: '', font: '400 %px Georgia, serif', caps: false, spacing: 0 },
-  noteSmall: { top: '#e9dcbc', bottom: '#dccca6', ink: '#3b2a18', light: '', font: 'italic 400 %px Georgia, serif', caps: false, spacing: 0 },
   brass: { top: '#d8b25a', bottom: '#a98634', ink: '#2a1d0a', light: '#f2d998', font: '700 %px Georgia, serif', caps: true, spacing: 0.16 },
   main: { top: '#e2bd62', bottom: '#b08a36', ink: '#1e1405', light: '#fbe7ae', font: '700 %px Georgia, serif', caps: true, spacing: 0.18 },
   small: { top: '#cfa954', bottom: '#9d7c30', ink: '#2a1d0a', light: '#eed39a', font: '700 %px Georgia, serif', caps: true, spacing: 0.16 },
@@ -194,8 +189,8 @@ function paintBare(p: Plate): void {
 }
 
 /**
- * The lettering on one of the hall's props (the guest book, the telephone's card, the notice
- * board), centred on its face, in that prop's own style. While the player is at the prop, point
+ * The lettering on one of the hall's props (the guest book, the telephone's card), centred on
+ * its face, in that prop's own style. While the player is at the prop, point
  * at a line and click, or pick with the arrow keys and Enter; Escape steps away. A note under
  * them says what went wrong. It only shows the choices and reports them; the game decides.
  */
@@ -312,7 +307,7 @@ export class Plates {
     const title = (text: string, waiting = false): { specs: PlateSpec[]; left: boolean } => ({ specs: [{ ...part('title', text), waiting }], left: true });
     /** A note to read: wrapped to the page or card, a line at a time. */
     const info = (text: string): { specs: PlateSpec[]; left: boolean } => {
-      const lines = this.style === 'board' ? [text] : wrap(text, book ? 26 : 30);
+      const lines = wrap(text, book ? 26 : 30);
       return { specs: [part('info', lines.join('\n'), undefined, span, 0.02 + lines.length * 0.05)], left: true };
     };
     const choose = (text: string, run: () => void, role: Role = 'choice'): { specs: PlateSpec[] } => ({ specs: [part(role, text, run)] });
@@ -320,21 +315,9 @@ export class Plates {
     if (next.step === 'rest') {
       rows.push(title(next.title), info(next.hint));
     } else if (next.step === 'host') {
-      rows.push(title(book ? 'Guests tonight' : 'Sign the guest book'), info('Sign to open a room. Rooms open to all go up on the notice board.'));
-      rows.push(choose('Open to all', () => this.act.hostAs(true), 'main'), choose('By invitation', () => this.act.hostAs(false)), back());
-      this.primary = () => this.act.hostAs(true);
-    } else if (next.step === 'rooms') {
-      rows.push(title("Tonight's rooms"));
-      // The invited room first, then the rest as the board had them; full rooms cannot be chosen.
-      const rooms = [...next.rooms].sort((a, b) => Number(b.code === next.invited) - Number(a.code === next.invited)).slice(0, 4);
-      if (next.invited && !rooms.some((r) => r.code === next.invited)) rooms.unshift({ code: next.invited, guest: '', people: 0, full: false });
-      for (const r of rooms) {
-        const text = r.guest ? `${r.code}\n${r.guest}'s room · ${r.people} in${r.full ? ' · full' : ''}` : `${r.code}\nYour invitation`;
-        rows.push({ specs: [part('choice', text, r.full ? undefined : () => this.act.join(r.code), 0.5, 0.15)] });
-      }
-      if (!rooms.length) rows.push({ specs: [part('info', 'The notice board is empty tonight', undefined, 0.5, 0.1)] });
-      rows.push(back());
-      if (rooms[0] && !rooms[0].full) { const first = rooms[0].code; this.primary = () => this.act.join(first); }
+      rows.push(title('Guests tonight'), info('Sign to open a room. Friends come in with its code, or the invite link.'));
+      rows.push(choose('Open a room', () => this.act.host(), 'main'), back());
+      this.primary = () => this.act.host();
     } else if (next.step === 'code') {
       const go = (): void => this.act.join(this.code);
       rows.push(title('Ring a room'), info('Type the six letters of its code'));
@@ -360,7 +343,7 @@ export class Plates {
     const columns: { rows: PlateSpec[][]; x: number }[] = book
       ? [{ rows: rows.filter((r) => r.left).map((r) => r.specs), x: -PAGE }, { rows: rows.filter((r) => !r.left).map((r) => r.specs), x: PAGE }]
       : [{ rows: rows.map((r) => r.specs), x: 0 }];
-    const gapY = this.style === 'board' ? 0.03 : 0.02;
+    const gapY = 0.02;
     let lowest = 0;
     columns.forEach((column, c) => {
       const tall = column.rows.reduce((n, row) => n + Math.max(...row.map((s) => s.h)), 0) + gapY * (column.rows.length - 1);
@@ -373,8 +356,6 @@ export class Plates {
         for (const spec of row) {
           const p = this.make(spec);
           p.mesh.position.set(x + spec.w / 2, y, 0.004);
-          // Notes on the board are pinned up by hand, each a little askew.
-          if (this.style === 'board' && PAPER.has(spec.look)) p.mesh.rotation.z = (((r * 7 + c * 3) % 5) - 2) * 0.012;
           x += spec.w + gap;
           this.plates.push(p);
           if (spec.run) this.choices.push(p);
@@ -397,8 +378,8 @@ export class Plates {
     if (this.note) { this.drop(this.note); this.note = null; }
     if (!this.noteText) return;
     const lines = wrap(this.noteText, 34);
-    // In the book it is written in, in the margin; on the card it is typed; on the board it is a note pinned up.
-    const look: Look = this.style === 'book' ? 'inkNote' : this.style === 'card' ? 'typeNote' : 'paper';
+    // In the book it is written in, in the margin; on the card it is typed.
+    const look: Look = this.style === 'book' ? 'inkNote' : 'typeNote';
     this.note = this.make({ look, text: lines.join('\n'), w: 0.56, h: (BARE.has(look) ? 0.02 : 0.05) + lines.length * 0.045 });
     this.note.mesh.position.set(this.noteX + 0.02, this.noteAt - this.note.spec.h / 2, 0.002);
     this.note.mesh.rotation.z = BARE.has(look) ? 0 : -0.025;

@@ -1,8 +1,8 @@
 /** What the hall's props and the pause screen can ask the game to do. */
 export interface MenuActions {
-  /** Guest book: open a room, listed on the notice board for anyone (`listed`) or by invitation only. */
-  hostAs(listed: boolean): void;
-  /** Telephone or notice board: ask to join the room with this code. */
+  /** Guest book: open a room, which friends join with its code or invite link. */
+  host(): void;
+  /** Telephone: ask to join the room with this code. */
   join(code: string): void;
   /** Step to the previous (-1) or next (1) guest nobody else plays. */
   turn(by: -1 | 1): void;
@@ -17,9 +17,6 @@ export interface MenuActions {
   giveHost(i: number): void;
 }
 
-/** One public room on the notice board. */
-export interface Listing { code: string; guest: string; people: number; full: boolean }
-
 /** What a prop's plates show. */
 export type MenuStep =
   /** Nothing under way: the prop's own name, and a line on what it is for. */
@@ -30,6 +27,4 @@ export type MenuStep =
   | { step: 'code'; code?: string }
   | { step: 'busy'; text: string }
   | { step: 'pick'; name: string; go: string }
-  | { step: 'invite'; code: string; link: string }
-  /** The notice board: the open rooms; `invited` is lit first when the page was opened from an invite link. */
-  | { step: 'rooms'; rooms: Listing[]; invited: string };
+  | { step: 'invite'; code: string; link: string };

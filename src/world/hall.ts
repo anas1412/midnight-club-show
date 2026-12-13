@@ -30,8 +30,6 @@ export const PROPS = {
   book: { x: 0.55, z: HALL.z0 + 0.45, stand: { x: 0.55, z: HALL.z0 + 1.35, yaw: Math.PI } },
   /** The telephone's card of numbers, on the back wall over it: ring a room by its code. */
   phone: { x: HALL.x0 + 0.75, z: HALL.z0, stand: { x: HALL.x0 + 0.95, z: HALL.z0 + 1.2, yaw: Math.PI } },
-  /** The notice board on the back wall by the stairs: the rooms open to all tonight. */
-  board: { x: 2.45, z: HALL.z0, stand: { x: 2.45, z: HALL.z0 + 1.25, yaw: Math.PI } },
 } as const;
 export type PropName = keyof typeof PROPS;
 
@@ -85,7 +83,7 @@ export function buildHall(mats: Materials, quality: Quality, lantern: PointLight
   group.add(phone.object);
   for (const b of phone.boxes) boxes.push(boxAt(PHONE.x + b.x, PHONE.z + b.z, b.w, b.d, b.h, PHONE.yaw));
 
-  const faces = { book: lectern(mats, group, boxes), phone: phoneCard(mats, group), board: noticeBoard(mats, group) };
+  const faces = { book: lectern(mats, group, boxes), phone: phoneCard(mats, group) };
 
   // The lantern over the middle of the hall, round the light that hangs in it.
   const brass = mats.brass;
@@ -100,7 +98,7 @@ export function buildHall(mats: Materials, quality: Quality, lantern: PointLight
   lantern.position.set(hang.position.x, H - 0.7, hang.position.z);
 
   // Pictures on the left wall either side of the mirror, and one on the back wall.
-  const hangs: [number, number, number, number][] = [[x0, 1.75, 0.2, Math.PI / 2], [x0, 1.7, 3.0, Math.PI / 2]];
+  const hangs: [number, number, number, number][] = [[x0, 1.75, 0.2, Math.PI / 2], [x0, 1.7, 3.0, Math.PI / 2], [2.45, 1.75, z0, 0]];
   hangs.forEach(([x, y, z, yaw], i) => {
     const p = portrait(mats, 7 + i, i === 1);
     p.position.set(x, y, z); p.rotation.y = yaw;
@@ -152,15 +150,6 @@ function phoneCard(mats: Materials, g: Group): Group {
   add(g, rbox(0.42, 0.5, 0.03, 0.01), frame, { x, y: 1.42, z: z + 0.015 });
   add(g, rbox(0.37, 0.45, 0.01, 0.003), mats.paper, { x, y: 1.42, z: z + 0.031, cast: false });
   return face(x, 1.42, z + 0.04, 0.5);
-}
-
-/** A cork notice board in a moulded frame, on the back wall. Returns its face. */
-function noticeBoard(mats: Materials, g: Group): Group {
-  const { x, z } = PROPS.board;
-  const frame = mats.wood(PALETTE.oak, 0.7), cork = mats.felt(0x8a6038);
-  add(g, rbox(1.0, 0.82, 0.04, 0.012), frame, { x, y: 1.5, z: z + 0.02 });
-  add(g, rbox(0.9, 0.72, 0.012, 0.004), cork, { x, y: 1.5, z: z + 0.04, cast: false });
-  return face(x, 1.5, z + 0.05, 0.62);
 }
 
 /**

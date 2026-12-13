@@ -16,7 +16,7 @@ export interface GuestState {
  * Goes up whenever the messages change. A host and a guest on different numbers cannot
  * understand each other, which happens when one of them has an older copy of the page open.
  */
-export const PROTOCOL = 10;
+export const PROTOCOL = 11;
 
 export type Message =
   /** Host to someone at the door: which guests are already taken. Sent again if their pick was just taken. */
@@ -26,7 +26,7 @@ export type Message =
   /** Host to someone at the door whose copy of the game is a different version. */
   | { t: 'mismatch' }
   /** Host to a newcomer: the guest is yours, and who else is here. */
-  | { t: 'welcome'; you: number; taken: number[]; sharing: number; host: number; lock: boolean; listed: boolean; show: boolean; channel: number; ids: [number, string][] }
+  | { t: 'welcome'; you: number; taken: number[]; sharing: number; host: number; lock: boolean; show: boolean; channel: number; ids: [number, string][] }
   /** Host to a newcomer when every guest is taken. */
   | { t: 'full' }
   | { t: 'state'; s: GuestState }
@@ -70,7 +70,7 @@ export function isMessage(v: unknown): v is Message {
     case 'lock': case 'show': return typeof m.on === 'boolean';
     case 'channel': return index(m.i) && m.i >= 0;
     case 'chat': return index(m.by) && m.by >= 0 && typeof m.text === 'string' && m.text.length > 0 && m.text.length <= 200;
-    case 'welcome': return index(m.you) && m.you >= 0 && index(m.sharing) && index(m.host) && m.host >= 0 && typeof m.lock === 'boolean' && typeof m.listed === 'boolean' && typeof m.show === 'boolean' && index(m.channel) && m.channel >= 0
+    case 'welcome': return index(m.you) && m.you >= 0 && index(m.sharing) && index(m.host) && m.host >= 0 && typeof m.lock === 'boolean' && typeof m.show === 'boolean' && index(m.channel) && m.channel >= 0
       && Array.isArray(m.ids) && m.ids.length < 64 && m.ids.every((p) => Array.isArray(p) && p.length === 2 && index(p[0]) && p[0] >= 0 && address(p[1])) && Array.isArray(m.taken) && m.taken.length < 64 && m.taken.every((n) => index(n) && n >= 0);
     case 'state': {
       const s = m.s as Record<string, unknown> | null;
