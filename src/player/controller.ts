@@ -190,13 +190,20 @@ export class Player {
         // wherever its middle or end would go into a wall or furniture, the whole guest is moved
         // off by as much, then the body is put clear again.
         const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+        // A sharp turn sweeps a long tail round fast; the guest is shouldered aside no faster than a
+        // walk, so a turn against a wall is a shuffle over a few frames, never a jump.
         const reaches = [-this.character.tailReach, this.character.noseReach].filter((d) => Math.abs(d) > r + TIP);
-        if (reaches.length) for (let pass = 0; pass < 2; pass++) {
-          for (const d of reaches) for (const f of [0.6, 1]) {
-            const at = d * f - Math.sign(d) * TIP, t = { x: p.x + fx * at, z: p.z + fz * at }, tx = t.x, tz = t.z;
-            pushOut(t, TIP, this.boxes, this.bounds);
-            p.x += t.x - tx; p.z += t.z - tz;
+        if (reaches.length) {
+          const sx = p.x, sz = p.z;
+          for (let pass = 0; pass < 2; pass++) {
+            for (const d of reaches) for (const f of [0.6, 1]) {
+              const at = d * f - Math.sign(d) * TIP, t = { x: p.x + fx * at, z: p.z + fz * at }, tx = t.x, tz = t.z;
+              pushOut(t, TIP, this.boxes, this.bounds);
+              p.x += t.x - tx; p.z += t.z - tz;
+            }
           }
+          const shove = Math.hypot(p.x - sx, p.z - sz), most = WALK * dt;
+          if (shove > most) { p.x = sx + (p.x - sx) * (most / shove); p.z = sz + (p.z - sz) * (most / shove); }
           pushOut(p, r, this.boxes, this.bounds);
         }
         // Speed is what was actually covered, so walking into a wall does not moonwalk.

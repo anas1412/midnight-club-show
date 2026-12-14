@@ -32,7 +32,7 @@ import type { MenuActions, MenuStep } from './ui/menu';
 import type { PropName } from './world/hall';
 import './ui/hud.css';
 import { buildExterior, STREET } from './world/exterior';
-import { boxAt, PANELLING } from './world/colliders';
+import { boxAt, PANELLING, type Box } from './world/colliders';
 import { buildHall, HALL_BOUNDS, PROPS } from './world/hall';
 import { DOOR, HALL, LAYOUT, MIRROR, PORCH, STAIR_PATH, STAIRS, UP } from './world/layout';
 import { houseLights } from './world/lights';
@@ -292,7 +292,11 @@ const stairHeight = (x: number, z: number): number => {
   if (x >= FLIGHT1.x0) return z < FLIGHT1.z1 ? (UP / 2) * clamp((z - FLIGHT1.z0) / (FLIGHT1.z1 - FLIGHT1.z0), 0, 1) : UP / 2;
   return UP / 2 + (UP / 2) * clamp((FLIGHT2.x0 - x) / (FLIGHT2.x0 - FLIGHT2.x1), 0, 1);
 };
-const STAIR_AREA = { x0: -0.2, x1: HALL.x1, z0: -1, z1: HALL.z1 };
+/**
+ * Where a guest walks while on the stairs: the flights, and room enough past each end, into the
+ * hall and the cinema, to step right off them, tail and all, before the floor there takes over.
+ */
+const STAIR_AREA = { x0: -1.4, x1: HALL.x1, z0: HALL.z0, z1: HALL.z1 };
 /**
  * The ground anywhere, for someone on `floor`: the steps on the stairs and just past either end
  * of them, where the hall's floor is below the bottom step and the cinema's past the top one;
@@ -312,10 +316,19 @@ const tailLiftAt = (x: number, z: number, yaw: number, floor: number, reach: num
   }
   return Math.min(1.2, lift);
 };
+const overlapsArea = (b: Box, x0: number, x1: number, z0: number, z1: number): boolean => b.maxX > x0 && b.minX < x1 && b.maxZ > z0 && b.minZ < z1;
+/** Whether a box stands over the stairs' own flights and landing: the stairs themselves, or a rail round them. */
+const onStairsPlan = (b: Box): boolean => overlapsArea(b, FLIGHT1.x0, FLIGHT1.x1, FLIGHT1.z0, FLIGHT2.z1) || overlapsArea(b, FLIGHT2.x1, FLIGHT2.x0, FLIGHT2.z0, FLIGHT2.z1);
 const stairsLevel: Level = {
   // Inside the turn of the stairs, beside the first flight and under the second, is not stairs;
   // the banister along that side stands a little in from its edge.
-  boxes: [boxAt((STAIR_AREA.x0 + FLIGHT1.x0 + PANELLING) / 2, (STAIR_AREA.z0 + FLIGHT2.z0 + PANELLING) / 2, FLIGHT1.x0 + PANELLING - STAIR_AREA.x0, FLIGHT2.z0 + PANELLING - STAIR_AREA.z0, UP + ROOM.height)],
+  // Past the bottom step is the hall and past the top one the cinema, with whatever stands there,
+  // but not the stairs themselves: the hall's block under them, the rail round the cinema's stairwell.
+  boxes: [
+    boxAt((STAIR_AREA.x0 + FLIGHT1.x0 + PANELLING) / 2, (STAIR_AREA.z0 + FLIGHT2.z0 + PANELLING) / 2, FLIGHT1.x0 + PANELLING - STAIR_AREA.x0, FLIGHT2.z0 + PANELLING - STAIR_AREA.z0, UP + ROOM.height),
+    ...hall.boxes.filter((b) => !onStairsPlan(b) && overlapsArea(b, FLIGHT1.x0, FLIGHT1.x1, STAIR_AREA.z0, FLIGHT1.z0)),
+    ...room.boxes.filter((b) => !onStairsPlan(b) && overlapsArea(b, STAIR_AREA.x0, FLIGHT2.x1, FLIGHT2.z0, FLIGHT2.z1)),
+  ],
   bounds: { x: (STAIR_AREA.x0 + STAIR_AREA.x1) / 2, halfWidth: (STAIR_AREA.x1 - STAIR_AREA.x0) / 2, z: (STAIR_AREA.z0 + STAIR_AREA.z1) / 2, halfDepth: (STAIR_AREA.z1 - STAIR_AREA.z0) / 2, height: UP + ROOM.height },
   seats: [],
   height: stairHeight,
@@ -340,8 +353,11 @@ const crossStairs = (from: { x: number; z: number }, to: { x: number; z: number 
   } else if (level === roomLevel) {
     if (to.x > from.x && to.x >= FLIGHT2.x1 - r - 0.02 && to.z > FLIGHT2.z0 && to.z < FLIGHT2.z1) goLevel(stairsLevel);
   } else if (level === stairsLevel) {
-    if (to.z < from.z && to.z < FLIGHT1.z0 - r - 0.08) goLevel(hallLevel);
-    else if (to.x < from.x && to.x < FLIGHT2.x1 - r - 0.08) goLevel(roomLevel);
+    // Off them only once all of the guest is clear of the last step: walking away from the stairs,
+    // the tail trails over them, and the floor there would push it out, guest and all, in one jump.
+    const all = Math.max(r, player.character.tailReach);
+    if (to.z < from.z && to.z < FLIGHT1.z0 - all - 0.08) goLevel(hallLevel);
+    else if (to.x < from.x && to.x < FLIGHT2.x1 - all - 0.08) goLevel(roomLevel);
   }
 };
 // Every guest waits outside the door until they are played; whoever comes in walks in through it.
