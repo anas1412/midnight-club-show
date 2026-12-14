@@ -33,6 +33,8 @@ const qUpper = new Quaternion(), qLower = new Quaternion(), qFoot = new Quaterni
 const hip = new Vector3(), target = new Vector3(), pole = new Vector3(), v = new Vector3();
 const rot = (x: number, y: number, z: number, out: Quaternion): Quaternion => out.setFromEuler(e.set(x, y, z, 'XYZ'));
 const TAU = Math.PI * 2;
+/** A seated tail's sweep round to the side, in radians, for each unit of a seat's curl, and at most: about to the sitter's side, never round in front. */
+const CURL_EACH = 1.4, CURL_MOST = 1.9;
 
 /** Poses the skeleton every frame: idle, walk, sit, look, blink, tail and ears. */
 export class Animator {
@@ -133,9 +135,14 @@ export class Animator {
     // Tail: sways on its own, trails behind a turn, and curls round to the side on a seat.
     this.sway += dt * (1.3 + walk * 5);
     const lag = this.tailLag.update(clamp(-m.turn * 0.16, -0.5, 0.5), dt);
+    // On a seat the tail sweeps round to the sitter's side, never further: the whole sweep is set by
+    // the seat, and shared out along however many bones the tail has, so a long tail curls more
+    // gently instead of further. Half of it at the root, the rest evenly along.
+    const sweep = Math.sign(m.tailCurl) * Math.min(CURL_MOST, CURL_EACH * Math.abs(m.tailCurl));
+    const along = spec.tailBones > 1 ? (sweep * 0.5) / (spec.tailBones - 1) : 0;
     for (let i = 0; i < spec.tailBones; i++) {
       const wave = (0.06 + walk * 0.07) * Math.sin(this.sway - i * 0.75) * (1 - sit * 0.6);
-      const curl = sit * m.tailCurl * (i === 0 ? 1.2 : 0.32);
+      const curl = sit * (i === 0 ? (spec.tailBones > 1 ? sweep * 0.5 : sweep) : along);
       rot(i === 0 ? sit * (spec.tailSeat ?? -0.1) + (m.tailLift ?? 0) : 0, wave + lag * 0.6 + curl, 0, q2);
       rig.bone(`tail${i}`).quaternion.copy(q2);
     }

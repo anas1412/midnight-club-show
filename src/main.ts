@@ -23,6 +23,7 @@ import { CHANNELS } from './show/channels';
 import { loudnessAt, Tube } from './show/tube';
 import { loadPeer } from './net/peer-loader';
 import { Chat } from './ui/chat';
+import { Talkers } from './ui/talkers';
 import { Voice } from './net/voice';
 import { inviteLink, Session } from './net/session';
 import { validCode, type GuestState } from './net/protocol';
@@ -448,6 +449,8 @@ const stopDressing = (): void => {
   // Whoever you wear when you step away is who waits at the door next time.
   if (settings.guest !== player.character.name) { settings.guest = player.character.name; saveSettings(settings); }
 };
+/** Inside the hall, at the front door: E leaves, as Leave on the pause screen does. */
+const atDoor = (): boolean => level === hallLevel && Math.abs(player.x) < DOOR.w * 0.8 && player.z > INNER - 0.95;
 const atMirror = (): boolean => level === hallLevel && Math.hypot(player.x - MIRROR.stand.x, player.z - MIRROR.stand.z) < MIRROR.reach;
 const startDressing = (): void => {
   dressing = { from: players.indexOf(player), asked: false };
@@ -948,7 +951,8 @@ const snapshot = (): GuestState => {
 setInterval(() => { if (session.online && session.me >= 0 && !dressing) session.sendState(snapshot()); }, 66);
 const roomParam = (params.get('room') ?? '').toUpperCase();
 // Chat: Enter opens the line, Enter sends it. Your own words show at once; the room gets them over the link.
-const chat = new Chat(hud.element, (text) => { chat.add(player.character.name, text); session.say(text); }, () => canvas.focus());
+const talkers = new Talkers(hud.corner, hud.element);
+const chat = new Chat(hud.corner, (text) => { chat.add(player.character.name, text); session.say(text); }, () => canvas.focus());
 // The television plays when the big screen is dark.
 const tvAt = LAYOUT.find((p) => p.prop === 'tv')!;
 const tube = new Tube(document.body, canvas, CHANNELS[0]?.id ?? '');
@@ -1013,12 +1017,15 @@ state.on((to) => {
 });
 input.enabled = false;
 
+/** Back to the room from the paused screen: the mouse is taken again for looking about. */
+const carryOn = (): void => { state.go('room'); input.lock(); };
+hud.onCarryOn = () => { carryOn(); share.resume(); voice.resume(); };
 canvas.addEventListener('click', () => {
   // Some browsers only answer the keyboard-layout question once the page has been clicked.
   if (!layoutKnown && settings.layout === 'auto') void detectLayout().then((l) => { if (l && !layoutKnown) useLayout(l); });
   // On the street a click opens the door; at a prop in the hall, clicks are for its plates.
   if (state.current === 'title') stepInside();
-  else if (state.current === 'paused') { state.go('room'); input.lock(); }
+  else if (state.current === 'paused') carryOn();
   else if (state.current === 'room' && !input.locked && !using) input.lock();
   share.resume();
   voice.resume();
@@ -1065,6 +1072,7 @@ input.onAction((action) => {
     const prop = atProp();
     if (prop) startUsing(prop);
     else if (atMirror()) startDressing();
+    else if (atDoor()) menuActions.leave();
     else if (atTv()) startTuning();
     else player.interact();
   }
@@ -1227,10 +1235,16 @@ const frame = (dt: number, time: number): void => {
   const propHere = idle ? atProp() : null;
   if (street && !walk && step === frame) hud.setPrompt('Step inside', seatAt.set(0.33, 1.05, FRONT + 0.05), camera);
   else if (propHere) hud.setPrompt(PROP_PROMPTS[propHere], hall.faces[propHere].getWorldPosition(seatAt), camera);
+  else if (idle && atDoor()) hud.setPrompt('Leave', seatAt.set(0.33, 1.05, INNER - 0.05), camera);
   else if (idle && atMirror()) hud.setPrompt('Change guest', seatAt.set(MIRROR.x + 0.15, 1.25, MIRROR.z), camera);
   else if (idle && atTv()) hud.setPrompt('Change channel', seatAt.set(tvAt.x + Math.cos(tvAt.yaw) * 0.4 + Math.sin(tvAt.yaw) * 0.25, UP + 0.8, tvAt.z - Math.sin(tvAt.yaw) * 0.4 + Math.cos(tvAt.yaw) * 0.25), camera);
   else if (seat) hud.setPrompt('Sit', seatAt.set(seat.x, UP + seat.y + 0.55, seat.z), camera);
   else hud.setPrompt(null, null, camera);
+  // Who is talking, paused or not: listed bottom left, and a microphone over each talker's head.
+  camera.updateMatrixWorld();
+  talkers.update(session.online ? players.filter((p) => p === player || p.present).map((p) => (p === player
+    ? { i: players.indexOf(p), name: `${p.character.name} (you)`, level: voice.myLevel(), character: null, visible: false }
+    : { i: players.indexOf(p), name: p.character.name, level: voice.level(players.indexOf(p)), character: p.character, visible: p.character.group.visible })) : [], camera, performance.now());
 
   // While the film covers the window the room is not drawn at all: the graphics card rests.
   if (tvPower > 0.01 && !wasBare) { camera.updateMatrixWorld(); tube.place(tvCorners, camera, innerWidth, innerHeight); }
@@ -1329,7 +1343,7 @@ Object.assign(window, {
   game: {
     loaded, state, players, get player() { return player; }, view, camera, renderer, room, guest, engine, settings, get post() { return post; }, scene,
     setLayout: (l: Layout) => { settings.layout = l; saveSettings(settings); useLayout(l); },
-    setShow: (on: boolean) => (showOn = on), share, screen, session, hud, tube, plates, door, outside, lights, hall,
+    setShow: (on: boolean) => (showOn = on), share, screen, session, voice, talkers, hud, tube, plates, door, outside, lights, hall,
     get using() { return using; },
     use: (name: PropName) => startUsing(name),
     setLean: (on: boolean) => (leanIn = on),

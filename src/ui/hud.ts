@@ -70,30 +70,52 @@ export class Hud {
   private pictureChoices: HTMLButtonElement[] = [];
   private pictureNote: HTMLElement;
 
-  /** Where the chat mounts. */
+  /** Called when the paused screen is clicked anywhere but its controls: carry on. */
+  onCarryOn: (() => void) | null = null;
+
+  /** Bottom left, where the chat and the list of who is talking mount, stacked upward. */
+  readonly corner: HTMLElement;
+
+  /** Where things placed over the world (marks over heads) mount. */
   get element(): HTMLElement {
     return this.root;
   }
 
   constructor(parent: HTMLElement, private bindings: Bindings, actions: MenuActions, onSound: (volume: number, muted: boolean) => void, onVoice: (i: number, volume: number, muted: boolean) => void, onQuality: (level: QualityLevel) => void) {
     this.root = el('div', 'hud', parent);
+    this.corner = el('div', 'corner-talk', this.root);
 
     this.paused = el('div', 'paused', this.root);
-    this.paused.append(icon('pause'));
-    el('span', '', this.paused).textContent = 'Paused';
-    el('small', '', this.paused).textContent = 'Click to carry on';
+    // The paused screen takes the mouse, so that a full room's list can be scrolled; a click on it
+    // that is not on one of its controls carries on, as a click on the room behind it would.
+    this.paused.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button, input, .paused-card')) return;
+      this.onCarryOn?.();
+    });
+    // Laid out as a page: a heading, what you can do, then two cards side by side (your own sound
+    // and picture; who is in the room), which stack in a narrow window.
+    const head = el('div', 'paused-head', this.paused);
+    const title = el('div', 'paused-title', head);
+    title.append(icon('pause'));
+    el('span', '', title).textContent = 'Paused';
+    el('small', '', head).textContent = 'Click anywhere to carry on';
+    const actionsRow = el('div', 'paused-actions', this.paused);
     // In a shared room, the way to bring in a latecomer without leaving.
-    this.inviteButton = el('button', 'menu-button paused-invite', this.paused);
+    this.inviteButton = el('button', 'menu-button paused-invite', actionsRow);
     this.inviteButton.type = 'button';
     this.inviteButton.textContent = 'Copy invite link';
     this.inviteButton.addEventListener('click', () => actions.copyLink());
-    const leave = el('button', 'menu-button paused-invite paused-leave', this.paused);
+    const leave = el('button', 'menu-button paused-invite paused-leave', actionsRow);
     leave.type = 'button';
     leave.textContent = 'Leave';
     // Stops the click from also counting as "click to carry on".
     leave.addEventListener('click', (e) => { e.stopPropagation(); actions.leave(); });
+    const cards = el('div', 'paused-cards', this.paused);
+    const mine = el('section', 'paused-card', cards);
+    el('div', 'card-title', mine).textContent = 'Sound and picture';
     // Sound is each person's own: set here, kept for next time.
-    const sound = el('div', 'sound', this.paused);
+    const sound = el('div', 'sound', mine);
+    el('span', 'sound-what', sound).textContent = 'Film and music';
     this.muteButton = el('button', 'sound-mute', sound);
     this.muteButton.type = 'button';
     this.slider = el('input', 'sound-slider', sound);
@@ -102,9 +124,8 @@ export class Hud {
     this.soundLabel = el('span', 'sound-value', sound);
     this.slider.addEventListener('input', () => onSound(Number(this.slider.value) / 100, false));
     this.muteButton.addEventListener('click', () => onSound(Number(this.slider.value) / 100, !this.isMuted));
-    el('span', 'sound-what', sound).textContent = 'Film and music';
     // Picture quality is each person's own too: their machine, their choice.
-    const picture = el('div', 'sound picture', this.paused);
+    const picture = el('div', 'sound picture', mine);
     el('span', 'sound-what', picture).textContent = 'Picture';
     for (const level of ['low', 'medium', 'high'] as const) {
       const b = el('button', 'picture-choice', picture);
@@ -114,8 +135,8 @@ export class Hud {
       b.addEventListener('click', (e) => { e.stopPropagation(); onQuality(level); });
       this.pictureChoices.push(b);
     }
-    this.pictureNote = el('div', 'picture-note', this.paused);
-    this.people = new People(this.paused, onVoice, (i) => actions.giveHost(i));
+    this.pictureNote = el('div', 'picture-note', mine);
+    this.people = new People(cards, onVoice, (i) => actions.giveHost(i));
 
     // First steps: how to move and look. Shown until the player has done both, then never again.
     this.hints = el('div', 'hints', this.root);

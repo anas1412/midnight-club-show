@@ -10,9 +10,21 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 .icon svg { width: 100%; height: 100%; fill: currentColor; }
 
 
-.paused { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: .4em; opacity: 0; transition: opacity .25s; background: radial-gradient(ellipse at center, #0008, #000c); font-size: clamp(28px, 4vw, 56px); font-weight: 700; }
-.paused .icon { color: var(--brass); }
-.paused small { font: 400 .3em Georgia, serif; letter-spacing: .28em; text-transform: uppercase; color: var(--brass); }
+/* The pause screen, laid out as a page: heading, actions, then two cards side by side that
+   stack in a narrow window. Sized by the window's width or height, whichever is tighter; if a full
+   room is still taller than the window it starts at the top and scrolls, never cut off. */
+.paused { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 1.6em; padding: 2.5em 1em; box-sizing: border-box; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #c9a24b55 transparent; opacity: 0; transition: opacity .25s; background: radial-gradient(ellipse at center, #000a, #000d); font: 400 clamp(12px, min(1.05vw, 1.9vh), 17px) Georgia, serif; }
+.hud[data-state='paused'] .paused { pointer-events: auto; cursor: pointer; }
+.paused-card, .paused button, .paused input { cursor: auto; }
+.paused-head { display: grid; justify-items: center; gap: .5em; }
+.paused-title { display: flex; align-items: center; gap: .35em; font-size: 3.4em; font-weight: 700; line-height: 1; }
+.paused-title .icon { color: var(--brass); }
+.paused-title .icon svg { width: .8em; height: .8em; display: block; }
+.paused-head small { font-size: .9em; letter-spacing: .28em; text-transform: uppercase; color: var(--brass); }
+.paused-actions { display: flex; gap: 3em; }
+.paused-cards { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 1.4em; max-width: 100%; }
+.paused-card { display: grid; gap: 1.1em; padding: 1.3em 1.6em; border-radius: .7em; background: #120d0ae0; border: 1px solid #c9a24b40; box-shadow: 0 10px 30px #0008; cursor: auto; }
+.card-title, .people-title { font-style: italic; font-size: 1.15em; color: var(--amber); letter-spacing: .04em; }
 .hud[data-state='paused'] .paused { opacity: 1; }
 
 /* The key legend: bottom right, one line for each thing you can press, in groups. */
@@ -77,29 +89,44 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 
 .menu-button { font: inherit; letter-spacing: .24em; text-transform: uppercase; color: var(--paper); background: none; border: 0; border-bottom: 1px solid #0000; padding: .25em 0; cursor: pointer; text-shadow: inherit; transition: color .15s, border-color .15s, letter-spacing .15s; }
 .menu-button:hover, .menu-button:focus-visible { color: var(--amber); border-bottom-color: var(--amber); letter-spacing: .28em; outline: none; }
-.paused-invite { font-size: .3em; margin-top: 1.6em; }
-.paused-leave { margin-top: .9em; }
+.paused-invite { font-size: 1.05em; }
 .hud[data-state='paused'] .paused-invite { pointer-events: auto; }
 
 /* Sound: a mute button and a slider on the pause screen. */
-.sound { display: flex; align-items: center; gap: .9em; margin-top: 1.4em; font: 400 .34em Georgia, serif; letter-spacing: .12em; }
+.sound { display: flex; align-items: center; gap: .9em; letter-spacing: .12em; }
+.sound > .sound-what { min-width: 9em; }
 .hud[data-state='paused'] .sound { pointer-events: auto; }
 .sound-mute { display: grid; place-items: center; width: 2.4em; height: 2.4em; font-size: 1.2em; color: var(--brass); background: none; border: 1px solid #c9a24b66; border-radius: 50%; cursor: pointer; }
 .sound-mute:hover, .sound-mute:focus-visible { color: var(--amber); border-color: var(--amber); outline: none; }
-.sound-slider { width: 13em; accent-color: var(--brass); cursor: pointer; }
+.sound-slider { width: 11em; accent-color: var(--brass); cursor: pointer; }
 .is-muted .sound-slider { opacity: .45; }
 .sound-value { min-width: 4em; text-align: left; color: var(--paper); text-transform: uppercase; }
 
 /* Picture quality: three choices under the sound, the chosen one filled. */
-.picture { margin-top: .9em; gap: .5em; }
-.picture .sound-what { min-width: 6.2em; }
-.picture-choice { font: inherit; letter-spacing: .12em; text-transform: uppercase; color: var(--brass); background: none; border: 1px solid #c9a24b66; border-radius: 2em; padding: .45em 1.1em; cursor: pointer; }
+.picture { gap: .5em; }
+.picture > .sound-what { min-width: 9em; margin-right: .4em; }
+.picture-choice { font: inherit; letter-spacing: .12em; text-transform: uppercase; color: var(--brass); background: none; border: 1px solid #c9a24b66; border-radius: 2em; padding: .4em 1em; cursor: pointer; }
 .picture-choice:hover, .picture-choice:focus-visible { color: var(--amber); border-color: var(--amber); outline: none; }
 .picture-choice.on { color: #1a1208; background: var(--brass); border-color: var(--brass); }
-.picture-note { min-height: 1.4em; font: 400 .3em Georgia, serif; letter-spacing: .08em; color: var(--paper); opacity: .75; }
+.picture-note { font-size: .85em; font-style: italic; letter-spacing: .04em; color: var(--paper); opacity: .75; }
+.picture-note:empty { display: none; }
 
 /* Chat: recent lines in the corner, and a line to type in. */
-.chat { position: absolute; left: 2vw; bottom: 3vh; width: min(30em, 36vw); font-size: clamp(13px, 1.05vw, 17px); opacity: 0; transition: opacity .4s; }
+.corner-talk { position: absolute; left: 2vw; bottom: 3vh; width: min(30em, 36vw); display: flex; flex-direction: column; gap: .8em; font-size: clamp(13px, 1.05vw, 17px); }
+.chat { opacity: 0; transition: opacity .4s; }
+/* Who is talking: one line each, above the chat; only those talking now are shown. */
+.talkers { display: grid; gap: .3em; justify-items: start; }
+.talker { display: none; align-items: center; gap: .5em; padding: .2em .8em .2em .55em; border-radius: 2em; background: #120d0acc; border: 1px solid #c9a24b66; font: 700 .82em Georgia, serif; letter-spacing: .14em; text-transform: uppercase; color: var(--paper); }
+.talker.on { display: flex; }
+.talker .icon, .talk-mark .icon { color: var(--amber); }
+.talker .icon svg { width: 1.1em; height: 1.1em; display: block; }
+.hud[data-state='title'] .talkers, .hud[data-state='theatre'] .talkers { display: none; }
+/* Over a talker's head: a microphone in a brass ring, following them. */
+.talk-mark { position: absolute; left: 0; top: 0; width: 1.9em; height: 1.9em; display: grid; place-items: center; border-radius: 50%; background: #120d0add; border: 2px solid var(--brass); font-size: clamp(13px, 1.1vw, 18px); opacity: 0; transition: opacity .2s; filter: drop-shadow(0 2px 6px #000c); }
+.talk-mark.on { opacity: 1; animation: talk 0.9s ease-in-out infinite; }
+.talk-mark .icon svg { width: 1.05em; height: 1.05em; display: block; }
+@keyframes talk { 50% { box-shadow: 0 0 0 .3em #c9a24b44; } }
+.hud[data-state='title'] .talk-mark, .hud[data-state='theatre'] .talk-mark, .hud[data-state='paused'] .talk-mark, .hud.watching .talk-mark { display: none; }
 .hud.online[data-state='room'] .chat, .hud.online[data-state='paused'] .chat { opacity: 1; }
 .hud.watching .chat:not(.typing) { opacity: 0; }
 .chat-line { margin-top: .25em; text-shadow: 0 1px 6px #000, 0 0 2px #000; transition: opacity 1.5s; overflow-wrap: anywhere; }
@@ -112,14 +139,16 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 
 /* Who is in the room, each with their own volume. */
 .sound-what { opacity: .7; text-transform: uppercase; }
-.people { margin-top: 1.6em; font: 400 .34em Georgia, serif; letter-spacing: .12em; display: grid; gap: .55em; justify-items: start; }
-.hud[data-state='paused'] .people { pointer-events: auto; }
-.people-title { font-style: italic; color: var(--amber); letter-spacing: .04em; }
-.people-row { display: flex; align-items: center; gap: .9em; }
-.people-name { min-width: 11em; text-transform: uppercase; color: var(--paper); transition: color .15s; }
+/* A card of its own, as a table: name, mute, volume, value, and for the host a hand-over. */
+.people { letter-spacing: .12em; grid-template-columns: auto auto auto auto auto; align-items: center; column-gap: .9em; row-gap: .6em; }
+.people:empty { display: none; }
+.people-title { grid-column: 1 / -1; margin-bottom: .2em; }
+.people-row { display: contents; }
+.people-name { grid-column: 1; padding-right: 1em; text-transform: uppercase; color: var(--paper); transition: color .15s; white-space: nowrap; }
+.people-row .sound-slider { width: 8em; }
 .people-row.speaking .people-name { color: var(--amber); }
 .people-row .sound-mute { font-size: 1em; }
-.people-give { font-size: 1em; letter-spacing: .16em; margin-left: .6em; color: var(--brass); }
+.people-give { font-size: .9em; letter-spacing: .16em; color: var(--brass); white-space: nowrap; }
 .people-give:hover, .people-give:focus-visible { letter-spacing: .16em; }
 
 /* In a shared room only the host runs the show, so only the host is shown its key. */

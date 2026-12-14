@@ -1,4 +1,4 @@
-import { Color, CylinderGeometry, DoubleSide, Group, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Vector3 } from 'three';
+import { Box3, Color, CylinderGeometry, DoubleSide, Group, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Vector3 } from 'three';
 import type { Materials } from '../render/materials/library';
 import type { Quality } from '../render/quality';
 import { Animator, type Motion } from './animator';
@@ -30,6 +30,8 @@ export class Character {
   readonly tailReach: number;
   /** How far the guest reaches out in front (a snout, a beak), from their middle. */
   readonly noseReach: number;
+  /** How far the top of the guest, hat and horns included, is above their head bone. */
+  readonly crown: number;
   /** Pose 12 times a second, like stop motion, instead of every frame. */
   stepped = false;
   private animator: Animator;
@@ -89,6 +91,9 @@ export class Character {
     }
     spec.dress?.(this.rig, mats);
     mergeRigid(this.rig.skeleton.bones);
+    // Measured now, in the pose the guest was built in, before anything has moved them.
+    this.group.updateMatrixWorld(true);
+    this.crown = new Box3().setFromObject(this.group).max.y - this.group.position.y - this.rig.rest('head').y;
     this.animator = new Animator(this.rig, spec, buildFace(spec, this.rig));
     const tris = (g: { index: { count: number } | null }): number => (g.index ? g.index.count / 3 : 0);
     this.triangles = tris(built.skin) + tris(built.fur) * shells + built.garments.reduce((n, g) => n + tris(g), 0);

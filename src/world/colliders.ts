@@ -1,10 +1,24 @@
-/** Axis-aligned collision boxes on the floor plan, with a height. */
+/**
+ * Collision boxes on the floor plan, with a height. `min`/`max` bound the box square to the room;
+ * a box turned at an angle also carries its own footprint in `turn`, and that is what stops you,
+ * so the corners of its bounds are not solid.
+ */
 export interface Box {
   minX: number; maxX: number;
   minZ: number; maxZ: number;
   /** Top of the box above the floor. */
   height: number;
+  /** For a box turned off square: its centre, half sizes, and the cosine and sine of its turn. */
+  turn?: Turn;
 }
+export interface Turn { x: number; z: number; hw: number; hd: number; c: number; s: number }
+
+/** A point in a turned box's own space, where it is square: `out.x` across, `out.z` along. */
+function local(t: Turn, x: number, z: number, out: { x: number; z: number }): void {
+  const dx = x - t.x, dz = z - t.z;
+  out.x = dx * t.c - dz * t.s; out.z = dx * t.s + dz * t.c;
+}
+const inBox = { x: 0, z: 0 }, dirIn = { x: 0, z: 0 };
 
 /**
  * The walls of one floor: a room `halfWidth` by `halfDepth` either side of its middle (`x`, `z`,
@@ -13,11 +27,14 @@ export interface Box {
  */
 export interface Bounds { halfWidth: number; halfDepth: number; height: number; x?: number; z?: number; floor?: number }
 
-/** A box given by centre and size, rotated by `yaw` and grown to stay axis-aligned. */
+/** A box given by centre and size, turned by `yaw` (as a prop is: its +x goes to (cos, -sin)). */
 export function boxAt(x: number, z: number, w: number, d: number, height: number, yaw = 0): Box {
   const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
   const hw = (w * c + d * s) / 2, hd = (w * s + d * c) / 2;
-  return { minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd, height };
+  const box: Box = { minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd, height };
+  // Square to the room, or a quarter turn from it: the bounds are the box.
+  if (Math.min(c, s) > 1e-3) box.turn = { x, z, hw: w / 2, hd: d / 2, c: Math.cos(yaw), s: Math.sin(yaw) };
+  return box;
 }
 
 /** Pairs of boxes that stand inside one another, by index. A sound layout has none. */
@@ -50,6 +67,18 @@ export function pushOut(p: { x: number; z: number }, r: number, boxes: readonly 
   p.z = Math.max(cz - bounds.halfDepth + w, Math.min(cz + bounds.halfDepth - w, p.z));
   for (const b of boxes) {
     if (p.x <= b.minX - r || p.x >= b.maxX + r || p.z <= b.minZ - r || p.z >= b.maxZ + r) continue;
+    const t = b.turn;
+    if (t) {
+      // Out along the nearest side, in the box's own square space, and back.
+      local(t, p.x, p.z, inBox);
+      const ax = t.hw + r, az = t.hd + r;
+      if (Math.abs(inBox.x) >= ax || Math.abs(inBox.z) >= az) continue;
+      if (ax - Math.abs(inBox.x) < az - Math.abs(inBox.z)) inBox.x = Math.sign(inBox.x || 1) * ax;
+      else inBox.z = Math.sign(inBox.z || 1) * az;
+      p.x = t.x + inBox.x * t.c + inBox.z * t.s;
+      p.z = t.z - inBox.x * t.s + inBox.z * t.c;
+      continue;
+    }
     const left = p.x - (b.minX - r), right = b.maxX + r - p.x;
     const near = p.z - (b.minZ - r), far = b.maxZ + r - p.z;
     const m = Math.min(left, right, near, far);
@@ -92,8 +121,16 @@ export function castArm(
       tMin = Math.max(tMin, t1); tMax = Math.min(tMax, t2);
       if (tMin > tMax) hit = false;
     };
-    slab(origin.x, dir.x, b.minX - margin, b.maxX + margin);
-    if (hit) slab(origin.z, dir.z, b.minZ - margin, b.maxZ + margin);
+    if (b.turn) {
+      const t = b.turn;
+      local(t, origin.x, origin.z, inBox);
+      dirIn.x = dir.x * t.c - dir.z * t.s; dirIn.z = dir.x * t.s + dir.z * t.c;
+      slab(inBox.x, dirIn.x, -t.hw - margin, t.hw + margin);
+      if (hit) slab(inBox.z, dirIn.z, -t.hd - margin, t.hd + margin);
+    } else {
+      slab(origin.x, dir.x, b.minX - margin, b.maxX + margin);
+      if (hit) slab(origin.z, dir.z, b.minZ - margin, b.maxZ + margin);
+    }
     if (hit) slab(origin.y, dir.y, floor - 1, floor + b.height + margin);
     if (hit && tMin > 0) reach = Math.min(reach, tMin);
   }

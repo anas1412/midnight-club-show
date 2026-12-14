@@ -247,3 +247,31 @@ describe('two floors', () => {
     expect(MIRROR.stand.x).toBeGreaterThan(HALL.x0);
   });
 });
+
+describe('turned boxes', () => {
+  const open: Bounds = { halfWidth: 10, halfDepth: 10, height: 3 };
+  // A 1 m square chair turned 45°: its square bounds reach 0.71 m out, its sides only 0.5 m.
+  const chair = boxAt(0, 0, 1, 1, 1, Math.PI / 4);
+
+  it('lets you stand in the corners of its bounds, beside the chair', () => {
+    const p = { x: 0.6, z: 0.6 };
+    pushOut(p, 0.1, [chair], open);
+    expect(p).toEqual({ x: 0.6, z: 0.6 });
+  });
+
+  it('pushes you out square to the side you walked into', () => {
+    // Just inside the side facing (+x, +z) on the diagonal: out along that diagonal, to 0.5 + r.
+    const p = { x: 0.35, z: 0.35 };
+    pushOut(p, 0.1, [chair], open);
+    expect(Math.hypot(p.x, p.z)).toBeCloseTo(0.6, 5);
+    expect(p.x).toBeCloseTo(p.z, 5);
+  });
+
+  it('stops the camera at the chair, not its bounds', () => {
+    // Along +x through the chair's corner (0.71 m out): reaches it from 2 m out, minus the margin.
+    expect(castArm({ x: 2, y: 0.5, z: 0 }, { x: -1, y: 0, z: 0 }, 5, [chair], open, 0)).toBeCloseTo(2 - Math.SQRT1_2, 5);
+    // Into the corner of its bounds and no further: there is no chair there to hit, where its
+    // square bounds would have stopped the arm at 0.71 m out.
+    expect(castArm({ x: 0.6, y: 0.5, z: 2 }, { x: 0, y: 0, z: -1 }, 1.6, [chair], open, 0)).toBeCloseTo(1.6, 5);
+  });
+});

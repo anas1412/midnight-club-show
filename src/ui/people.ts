@@ -20,7 +20,7 @@ export class People {
 
   constructor(parent: HTMLElement, private change: (i: number, volume: number, muted: boolean) => void, private give: (i: number) => void) {
     this.root = document.createElement('div');
-    this.root.className = 'people';
+    this.root.className = 'people paused-card';
     parent.appendChild(this.root);
   }
 
