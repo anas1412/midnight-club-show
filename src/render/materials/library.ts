@@ -8,6 +8,8 @@ export interface Materials {
   readonly wallpaper: Material;
   readonly plaster: Material;
   readonly rug: Material;
+  /** The hall's runner: its own design, drawn for its own long shape. */
+  readonly runner: Material;
   readonly brass: Material;
   readonly iron: Material;
   readonly straw: Material;
@@ -55,6 +57,7 @@ export function createMaterials(): Materials {
     get wallpaper() { return cached('wallpaper', () => new MeshStandardMaterial({ ...tex('damask') })); },
     get plaster() { return cached('plaster', () => new MeshStandardMaterial({ ...tex('plaster'), color: 0x9b8a72 })); },
     get rug() { return cached('rug', () => new MeshStandardMaterial({ ...tex('rug') })); },
+    get runner() { return cached('runner', () => new MeshStandardMaterial({ ...tex('runner') })); },
     get brass() { return cached('brass', () => new MeshStandardMaterial({ color: 0xc9a24b, metalness: 1, roughness: 0.3, envMapIntensity: 4 })); },
     get iron() { return cached('iron', () => new MeshStandardMaterial({ color: 0x1c1a18, metalness: 0.8, roughness: 0.5, envMapIntensity: 3 })); },
     get straw() { return cached('straw', () => new MeshStandardMaterial({ ...tex('straw'), color: 0xe6d3a0 })); },

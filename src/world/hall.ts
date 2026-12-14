@@ -8,6 +8,7 @@ import { boxAt, overlaps, type Bounds, type Box } from './colliders';
 import { DOORWAY, HALL, MIRROR, STAIRS, UP, WELL } from './layout';
 import { PALETTE, type Prop } from './prop';
 import { portrait } from './props/fixtures';
+import { RUNNER } from '../render/textures/rug';
 import { pierGlass, type MirrorProp } from './props/mirror';
 import { phoneTable } from './props/phone';
 import { banister, wall } from './room';
@@ -66,7 +67,7 @@ export function buildHall(mats: Materials, quality: Quality, lantern: PointLight
     group.add(w);
   }
   // A runner from the door down the hall.
-  add(group, new BoxGeometry(1.3, 0.016, 3.4), mats.rug, { x: 0.2, y: 0.008, z: 1.85, cast: false });
+  add(group, new BoxGeometry(RUNNER.w, 0.016, RUNNER.l), mats.runner, { x: 0.2, y: 0.008, z: 1.85, cast: false });
 
   const boxes: Box[] = [];
   stairs(mats, group, boxes);
