@@ -106,14 +106,19 @@ function dress(rig: Rig, mats: Materials, fit: Brow): void {
 
   // Small wings, folded against the back.
   const chest = rig.bone('chest'), c = rig.rest('chest');
-  const outline = new Shape();
-  outline.moveTo(0, 0);
-  outline.lineTo(0.1, 0.2);
-  outline.lineTo(0.34, 0.26);
-  outline.quadraticCurveTo(0.27, 0.12, 0.3, -0.02);
-  outline.quadraticCurveTo(0.21, 0.02, 0.2, -0.12);
-  outline.quadraticCurveTo(0.12, -0.06, 0.08, -0.2);
-  outline.quadraticCurveTo(0.05, -0.08, 0, 0);
+  // Each wing is drawn for its own side, `s` = 1 or -1 across x. Mirroring one with a negative scale
+  // turns its faces inside out to the lights, and it shades black from behind.
+  const outlineFor = (s: number): Shape => {
+    const o = new Shape();
+    o.moveTo(0, 0);
+    o.lineTo(s * 0.1, 0.2);
+    o.lineTo(s * 0.34, 0.26);
+    o.quadraticCurveTo(s * 0.27, 0.12, s * 0.3, -0.02);
+    o.quadraticCurveTo(s * 0.21, 0.02, s * 0.2, -0.12);
+    o.quadraticCurveTo(s * 0.12, -0.06, s * 0.08, -0.2);
+    o.quadraticCurveTo(s * 0.05, -0.08, 0, 0);
+    return o;
+  };
   const membrane = new MeshStandardMaterial({ color: PLUM, roughness: 0.75, side: DoubleSide });
   const strut = new MeshStandardMaterial({ color: DEEP, roughness: 0.6 });
   for (const side of [1, -1]) {
@@ -121,15 +126,15 @@ function dress(rig: Rig, mats: Materials, fit: Brow): void {
     // Rooted on the shoulder blades and swept back and out, the same on both sides.
     wing.position.set(side * 0.055, 0.99 - c.y, -0.14 - c.z);
     wing.rotation.set(0, side * 1.0, side * 0.12);
-    wing.scale.set(side * 1.2, 1.2, 1.2);
-    add(wing, new ShapeGeometry(outline, 10), membrane);
+    wing.scale.setScalar(1.2);
+    add(wing, new ShapeGeometry(outlineFor(side), 10), membrane);
     for (const [x, y] of [[0.34, 0.26], [0.3, -0.02], [0.2, -0.12], [0.08, -0.2]]) {
-      const from = new Vector3(0.1, 0.2, 0), to = new Vector3(x, y, 0), len = from.distanceTo(to);
+      const from = new Vector3(side * 0.1, 0.2, 0), to = new Vector3(side * x, y, 0), len = from.distanceTo(to);
       const rib = add(wing, new CylinderGeometry(0.004, 0.008, len, 6), strut, { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 });
       rib.rotation.z = Math.atan2(to.y - from.y, to.x - from.x) - Math.PI / 2;
     }
-    const arm = add(wing, new CylinderGeometry(0.011, 0.008, 0.224, 6), strut, { x: 0.05, y: 0.1 });
-    arm.rotation.z = -Math.atan2(0.1, 0.2);
+    const arm = add(wing, new CylinderGeometry(0.011, 0.008, 0.224, 6), strut, { x: side * 0.05, y: 0.1 });
+    arm.rotation.z = -side * Math.atan2(0.1, 0.2);
     chest.add(wing);
   }
 

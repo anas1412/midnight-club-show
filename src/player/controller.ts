@@ -16,6 +16,8 @@ export interface Level {
   boxes: readonly Box[]; bounds: Bounds; seats: Seat[];
   /** How high the ground stands at a spot, where it is not one flat floor: on the stairs. */
   height?: (x: number, z: number) => number;
+  /** What a tail or snout runs into, where that is not what the body does: tails lie over low steps. */
+  tailBoxes?: readonly Box[];
   /** What the camera keeps inside and out of, where that is not what the walker does. */
   view?: { boxes: readonly Box[]; bounds: Bounds };
 }
@@ -54,6 +56,7 @@ export class Player {
     spawn: { x: number; z: number; yaw: number },
   ) {
     this.spawn = spawn;
+    this.tailBoxes = boxes;
     this.x = spawn.x; this.z = spawn.z; this.yaw = spawn.yaw;
   }
 
@@ -84,9 +87,11 @@ export class Player {
   setLevel(level: Level): void {
     this.boxes = level.boxes; this.bounds = level.bounds; this.seats = level.seats;
     this.height = level.height ?? null;
+    this.tailBoxes = level.tailBoxes ?? level.boxes;
     this.floor = this.height ? this.height(this.x, this.z) : level.bounds.floor ?? 0;
   }
   private height: ((x: number, z: number) => number) | null = null;
+  private tailBoxes: readonly Box[] = [];
   /**
    * Called with each step the player's guest is about to take, before walls and furniture have
    * their say: where a step crosses onto the stairs or off them, the floor underfoot changes here.
@@ -198,7 +203,7 @@ export class Player {
           for (let pass = 0; pass < 2; pass++) {
             for (const d of reaches) for (const f of [0.6, 1]) {
               const at = d * f - Math.sign(d) * TIP, t = { x: p.x + fx * at, z: p.z + fz * at }, tx = t.x, tz = t.z;
-              pushOut(t, TIP, this.boxes, this.bounds);
+              pushOut(t, TIP, this.tailBoxes, this.bounds);
               p.x += t.x - tx; p.z += t.z - tz;
             }
           }

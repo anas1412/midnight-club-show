@@ -282,6 +282,7 @@ progress(0.38, 'Waiting for the guests');
 /** The two floors: the hall, and the cinema over it. */
 const hallLevel: Level = { boxes: hall.boxes, bounds: HALL_BOUNDS, seats: [] };
 const roomLevel: Level = { boxes: room.boxes, bounds: ROOM, seats: room.seats };
+// (Both are opened up where the stairs meet them, below, once the stairs are laid out.)
 /**
  * The stairs, walked like a floor of their own: the first flight up along the right wall, the
  * landing, and the second flight back to the cinema, each step's height underfoot. Past the bottom
@@ -292,11 +293,8 @@ const stairHeight = (x: number, z: number): number => {
   if (x >= FLIGHT1.x0) return z < FLIGHT1.z1 ? (UP / 2) * clamp((z - FLIGHT1.z0) / (FLIGHT1.z1 - FLIGHT1.z0), 0, 1) : UP / 2;
   return UP / 2 + (UP / 2) * clamp((FLIGHT2.x0 - x) / (FLIGHT2.x0 - FLIGHT2.x1), 0, 1);
 };
-/**
- * Where a guest walks while on the stairs: the flights, and room enough past each end, into the
- * hall and the cinema, to step right off them, tail and all, before the floor there takes over.
- */
-const STAIR_AREA = { x0: -1.4, x1: HALL.x1, z0: HALL.z0, z1: HALL.z1 };
+/** Where a guest walks while on the stairs: the flights, and a little past each end to step off onto. */
+const STAIR_AREA = { x0: -0.2, x1: HALL.x1, z0: -1, z1: HALL.z1 };
 /**
  * The ground anywhere, for someone on `floor`: the steps on the stairs and just past either end
  * of them, where the hall's floor is below the bottom step and the cinema's past the top one;
@@ -317,18 +315,37 @@ const tailLiftAt = (x: number, z: number, yaw: number, floor: number, reach: num
   return Math.min(1.2, lift);
 };
 const overlapsArea = (b: Box, x0: number, x1: number, z0: number, z1: number): boolean => b.maxX > x0 && b.minX < x1 && b.maxZ > z0 && b.minZ < z1;
-/** Whether a box stands over the stairs' own flights and landing: the stairs themselves, or a rail round them. */
-const onStairsPlan = (b: Box): boolean => overlapsArea(b, FLIGHT1.x0, FLIGHT1.x1, FLIGHT1.z0, FLIGHT2.z1) || overlapsArea(b, FLIGHT2.x1, FLIGHT2.x0, FLIGHT2.z0, FLIGHT2.z1);
+/**
+ * What a tail or snout meets on a floor, where that differs from what the body does. In the hall,
+ * the first steps are low enough for a tail to lie over, lifted; from about knee height the
+ * stairs are a solid side. In the cinema, the rail round the stairwell is solid along the room,
+ * but where the stairs come up through it there is only the drop.
+ */
+const KNEE = 0.45;
+const isFlight1 = (b: Box): boolean => overlapsArea(b, FLIGHT1.x0, FLIGHT1.x1, FLIGHT1.z0, FLIGHT1.z0 + 0.01);
+const isWellRail = (b: Box): boolean => overlapsArea(b, FLIGHT2.x1, FLIGHT2.x0, FLIGHT2.z0, FLIGHT2.z1);
+hallLevel.tailBoxes = hall.boxes.map((b) => (isFlight1(b) ? { ...b, minZ: FLIGHT1.z0 + (KNEE / (UP / 2)) * (FLIGHT1.z1 - FLIGHT1.z0) } : b));
+roomLevel.tailBoxes = room.boxes.flatMap((b) => (isWellRail(b) ? [{ ...b, maxZ: FLIGHT2.z0 }] : [b]));
+/**
+ * The ends of the stairs are open on the floor they lead to: a walker steps onto the bottom step
+ * from the hall, and off the top one into the cinema, and is on the stairs from its edge on. So
+ * that nothing on the floor pushes them back at that edge, the floor's block for the stairs leaves
+ * the end open, as deep as anyone is wide; a newel post at the banister's side keeps the way in
+ * square to the step.
+ */
+const OPEN = 0.5;
+hallLevel.boxes = hall.boxes.flatMap((b) => (isFlight1(b) ? [
+  { ...b, minZ: FLIGHT1.z0 + OPEN },
+  { minX: FLIGHT1.x0, maxX: FLIGHT1.x0 + PANELLING, minZ: FLIGHT1.z0, maxZ: FLIGHT1.z0 + OPEN, height: 1 },
+] : [b]));
+roomLevel.boxes = room.boxes.flatMap((b) => (isWellRail(b) ? [
+  { ...b, maxZ: FLIGHT2.z0 + PANELLING },
+  { ...b, minX: FLIGHT2.x1 + OPEN, minZ: FLIGHT2.z0 + PANELLING },
+] : [b]));
 const stairsLevel: Level = {
   // Inside the turn of the stairs, beside the first flight and under the second, is not stairs;
   // the banister along that side stands a little in from its edge.
-  // Past the bottom step is the hall and past the top one the cinema, with whatever stands there,
-  // but not the stairs themselves: the hall's block under them, the rail round the cinema's stairwell.
-  boxes: [
-    boxAt((STAIR_AREA.x0 + FLIGHT1.x0 + PANELLING) / 2, (STAIR_AREA.z0 + FLIGHT2.z0 + PANELLING) / 2, FLIGHT1.x0 + PANELLING - STAIR_AREA.x0, FLIGHT2.z0 + PANELLING - STAIR_AREA.z0, UP + ROOM.height),
-    ...hall.boxes.filter((b) => !onStairsPlan(b) && overlapsArea(b, FLIGHT1.x0, FLIGHT1.x1, STAIR_AREA.z0, FLIGHT1.z0)),
-    ...room.boxes.filter((b) => !onStairsPlan(b) && overlapsArea(b, STAIR_AREA.x0, FLIGHT2.x1, FLIGHT2.z0, FLIGHT2.z1)),
-  ],
+  boxes: [boxAt((STAIR_AREA.x0 + FLIGHT1.x0 + PANELLING) / 2, (STAIR_AREA.z0 + FLIGHT2.z0 + PANELLING) / 2, FLIGHT1.x0 + PANELLING - STAIR_AREA.x0, FLIGHT2.z0 + PANELLING - STAIR_AREA.z0, UP + ROOM.height)],
   bounds: { x: (STAIR_AREA.x0 + STAIR_AREA.x1) / 2, halfWidth: (STAIR_AREA.x1 - STAIR_AREA.x0) / 2, z: (STAIR_AREA.z0 + STAIR_AREA.z1) / 2, halfDepth: (STAIR_AREA.z1 - STAIR_AREA.z0) / 2, height: UP + ROOM.height },
   seats: [],
   height: stairHeight,
@@ -346,18 +363,14 @@ const goLevel = (to: Level): void => { level = to; player.setLevel(to); view.set
  */
 const crossStairs = (from: { x: number; z: number }, to: { x: number; z: number }): void => {
   if (walk) return;
-  // Measured from the front of the guest, a snout or beak included: that is what meets the step first.
-  const r = Math.max(player.character.radius, player.character.noseReach);
+  // The edge of the end step is the line: past it, the stairs; short of it, the floor.
   if (level === hallLevel) {
-    if (to.z > from.z && to.z >= FLIGHT1.z0 - r - 0.02 && to.x > FLIGHT1.x0 && to.x < FLIGHT1.x1) goLevel(stairsLevel);
+    if (to.z > FLIGHT1.z0 && to.x > FLIGHT1.x0 && to.x < FLIGHT1.x1) goLevel(stairsLevel);
   } else if (level === roomLevel) {
-    if (to.x > from.x && to.x >= FLIGHT2.x1 - r - 0.02 && to.z > FLIGHT2.z0 && to.z < FLIGHT2.z1) goLevel(stairsLevel);
+    if (to.x > FLIGHT2.x1 && to.z > FLIGHT2.z0 && to.z < FLIGHT2.z1) goLevel(stairsLevel);
   } else if (level === stairsLevel) {
-    // Off them only once all of the guest is clear of the last step: walking away from the stairs,
-    // the tail trails over them, and the floor there would push it out, guest and all, in one jump.
-    const all = Math.max(r, player.character.tailReach);
-    if (to.z < from.z && to.z < FLIGHT1.z0 - all - 0.08) goLevel(hallLevel);
-    else if (to.x < from.x && to.x < FLIGHT2.x1 - all - 0.08) goLevel(roomLevel);
+    if (to.z < FLIGHT1.z0) goLevel(hallLevel);
+    else if (to.x < FLIGHT2.x1) goLevel(roomLevel);
   }
 };
 // Every guest waits outside the door until they are played; whoever comes in walks in through it.
