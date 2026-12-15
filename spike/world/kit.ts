@@ -1,11 +1,11 @@
 // What every builder of the house gets: the scene, the shape makers, the material library, and a
 // way to say that something drawn changed (see House.sync()).
 import type { Material, Scene, TransformNode } from '@babylonjs/core';
-import type { LocalBox, LocalSeat } from '../../src/world/prop';
+import type { LocalBox, LocalSeat } from '../../src/world/furnishing';
 import type { Shapes } from '../render/geometry';
 import type { Materials } from '../render/materials';
 
-export { PALETTE } from '../../src/world/prop';
+export { PALETTE } from '../../src/world/furnishing';
 
 export interface Kit {
   scene: Scene;

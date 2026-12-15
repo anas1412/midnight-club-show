@@ -10,7 +10,7 @@ import { angleDelta, clamp, damp, lerp, smoothstep } from './core/math';
 import { loadSettings, saveSettings, type QualityLevel } from './core/settings';
 import { StateMachine } from './core/state';
 import { FollowCamera } from './player/camera';
-import { LENS } from './player/tuning';
+import { FIRST_STEPS, LENS } from './player/tuning';
 import { Player, type Level } from './player/controller';
 import { along, pathLength, wayIn, type Point } from './player/doorway';
 import { createMaterials } from './render/materials/library';
@@ -1173,7 +1173,7 @@ const frame = (dt: number, time: number): void => {
       learnt.look += Math.abs(look.dx) + Math.abs(look.dy);
       learnt.walk += Math.hypot(player.x - learnt.x, player.z - learnt.z);
       learnt.x = player.x; learnt.z = player.z;
-      if (learnt.look > 600 && learnt.walk > 2.5) { settings.taught = true; saveSettings(settings); hud.setTaught(true); }
+      if (learnt.look > FIRST_STEPS.look && learnt.walk > FIRST_STEPS.walk) { settings.taught = true; saveSettings(settings); hud.setTaught(true); }
     }
     player.update(dt);
     player.eyes(focus);

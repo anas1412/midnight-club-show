@@ -123,7 +123,8 @@ function plane(name: string, w: number, h: number, scene: Scene): Mesh {
 export class Plates {
   readonly mesh: Mesh;
   readonly adt: AdvancedDynamicTexture;
-  private material: PBRMaterial;
+  /** The plates' material: lit like the room they stand in (world/bounce.ts). */
+  readonly material: PBRMaterial;
   private plates: Plate[] = [];
   private note: Plate | null = null;
   private noteText = '';

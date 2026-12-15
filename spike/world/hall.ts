@@ -1,7 +1,10 @@
 // The entrance hall (src/world/hall.ts): panelled and papered like the cinema over it, lit by a
 // lantern hanging from the ceiling. The dressing mirror is on its left wall, the telephone in the
 // far corner, and the stairs go up the right wall and back along the front, to the cinema.
-import type { Mesh, TransformNode } from '@babylonjs/core';
+import { PointLight, Vector3, type Mesh, type TransformNode } from '@babylonjs/core';
+import { lin } from '../render/materials';
+import { AMBER, type HouseLights } from './lights';
+import { fittings } from './sconce';
 import { boxAt, overlaps, type Bounds, type Box } from '../../src/world/colliders';
 import { DOORWAY, HALL, MIRROR, STAIRS, UP, WELL } from '../../src/world/layout';
 import { data, euler } from '../render/geometry';
@@ -37,11 +40,19 @@ export interface Hall {
   faces: Record<PropName, TransformNode>;
   /** The meshes a guest can point at to use a prop (isPickable; for scene.pick): the book's pages, the phone's card. */
   pickable: Record<PropName, Mesh>;
+  /** The hall's lights, the paper lantern and the sconces, on one switch: 0 (off) to 1 (full). */
+  lantern: { readonly level: number; setLevel(level: number): void };
   /** Shows or hides the hall. */
   show(shown: boolean): void;
 }
 
-export function buildHall(k: Kit, mirrorPixels: number): Hall {
+/**
+ * The lantern's bulb at full, candela: a 40 W bulb, about 400 lm all round, 32 cd. Its paper lets
+ * about two thirds through, all round (a point light: paper glows on every side).
+ */
+const LANTERN = 32 * 0.65;
+
+export function buildHall(k: Kit, lights: HouseLights, mirrorPixels: number): Hall {
   const { s, mats } = k;
   const group = s.group(null, {}, 'hall');
   const { x0, x1, z0, z1, height: H } = HALL;
@@ -76,14 +87,39 @@ export function buildHall(k: Kit, mirrorPixels: number): Hall {
 
   const book = lectern(k, group, boxes), card = phoneCard(k, group);
 
-  // The lantern over the middle of the hall, round the light that hangs in it (lights.ts puts the light there).
+  // The paper lantern over the middle of the hall, its bulb the hall's light.
   const brass = mats.brass;
   const hang = s.group(group, { x: cx - 0.4, y: H, z: 1.1 }, 'lantern');
   s.add(hang, s.cylinder(0.006, 0.006, 0.5, 6), brass, { y: -0.25, cast: false });
   s.add(hang, s.turned([[0, 0], [0.12, 0], [0.1, -0.05], [0.03, -0.07], [0, -0.07]], 16), brass, { y: -0.5, cast: false });
   s.add(hang, s.cylinder(0.1, 0.08, 0.26, 8, true), mats.paper, { y: -0.7, cast: false });
   s.add(hang, s.turned([[0, 0], [0.09, 0], [0.08, -0.04], [0, -0.05]], 16), brass, { y: -0.83, cast: false });
-  s.add(hang, s.sphere(0.035, 10, 8), mats.paper, { y: -0.7, cast: false });
+  const glow = mats.glow(AMBER, 0);
+  s.add(hang, s.sphere(0.035, 10, 8), glow, { y: -0.7, cast: false });
+  const bulb = new PointLight('hallLantern', new Vector3(0, -0.7, 0), k.scene);
+  bulb.parent = hang;
+  bulb.diffuse = lin(0xffc98a);
+  bulb.specular = lin(0xffc98a);
+  bulb.range = 9;
+  bulb.intensity = 0;
+  lights.clusters.hall.addLight(bulb);
+  // A pair of sconces on the back wall, facing the door: the hall's wall light, as the cinema's.
+  const sconces = fittings(k, lights, 'hall', group, ({ sconce }) => {
+    sconce(-1.2, z0, 0);
+    sconce(1.6, z0, 0);
+  });
+  let lanternLevel = Number.NaN;
+  const lantern = {
+    get level() { return lanternLevel; },
+    setLevel(v: number) {
+      if (v === lanternLevel) return;
+      lanternLevel = v;
+      bulb.intensity = LANTERN * v;
+      sconces.setLevel(v);
+      glow.albedoColor = lin(AMBER).scale(1.3 * v);
+      k.changed();
+    },
+  };
 
   // Pictures on the left wall either side of the mirror, and one on the back wall.
   const hangs: [number, number, number, number][] = [[x0, 1.75, 0.2, Math.PI / 2], [x0, 1.7, 3.0, Math.PI / 2], [2.45, 1.75, z0, 0]];
@@ -99,7 +135,7 @@ export function buildHall(k: Kit, mirrorPixels: number): Hall {
   // The faces carry plates that change; they are kept out of the merge by being added after it.
   const faces = { book: face(k, group, book.face), phone: face(k, group, card.face) };
   return {
-    group, boxes, mirror, faces,
+    group, boxes, mirror, faces, lantern,
     pickable: { book: book.pages, phone: card.card },
     show: (shown) => group.setEnabled(shown),
   };

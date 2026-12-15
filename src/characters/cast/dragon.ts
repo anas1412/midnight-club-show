@@ -4,7 +4,8 @@ import type { Materials } from '../../render/materials/library';
 import { brow, oval, seat, type Brow } from './hats';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim, type V3 } from '../sdf';
-import type { CharacterSpec, GarmentSpec } from '../spec';
+import type { GarmentSpec } from '../spec';
+import type { DressedSpec } from '../dressed';
 import { ball, bipedBones, bowTie, fingers, grow, limbs, sleeves, trouserLegs, type Build, type LimbLook, type Part } from './build';
 
 /** The Dragon: "the illusionist". Violet hide, ivory horns, small wings. Top hat, black tailcoat, white tie. */
@@ -167,7 +168,7 @@ function dress(rig: Rig, mats: Materials, fit: Brow): void {
   fingers(rig, B, LOOK.handR, DEEP);
 }
 
-export function dragon(): CharacterSpec {
+export function dragon(): DressedSpec {
   const prims = body(), fit = brow(prims, 1.35);
   return {
     name: 'Dragon',

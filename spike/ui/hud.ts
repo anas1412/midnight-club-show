@@ -77,7 +77,7 @@ export class Hud {
   private legend = new StackPanel('legend');
   private hints = new StackPanel('hints');
   private moveKeys: Keycap[] = [];
-  private lookItem: StackPanel;
+
   private paused = new Rectangle('paused');
   private pausedPage = new StackPanel('paused-page');
   private pausedTitle: TextBlock;
@@ -279,11 +279,9 @@ export class Hud {
       move.addControl(k.root);
     }
     move.addControl(this.label('Move'));
-    this.lookItem = this.row(this.hints);
-    this.lookItem.addControl(icon('mouse', BRASS));
-    this.lookItem.addControl(this.label('Look, scroll to zoom'));
-    // Offered only while the camera in use follows the mouse (setLookHint()).
-    this.lookItem.isVisible = false;
+    const look = this.row(this.hints);
+    look.addControl(icon('mouse', BRASS));
+    look.addControl(this.label('Look, scroll to zoom'));
     this.hintsFade = this.fade(this.hints, 0.8, 0.92);
 
     // --- The key legend, in the order of how often each group is reached for.
@@ -725,11 +723,6 @@ export class Hud {
 
   /** Hides the first-steps hints once the player has moved and looked around. */
   setTaught(taught: boolean): void { this.flags.taught = taught; }
-
-  /** Whether the first-steps hints offer "Look, scroll to zoom": only while the mouse looks about. */
-  setLookHint(shown: boolean): void {
-    if (this.lookItem.isVisible !== shown) this.lookItem.isVisible = shown;
-  }
 
   /** Lights the show's key while the show is running, and the share key while this player is sharing. */
   /** As the game's (src/ui/hud.ts): the show's key is only offered while a screen is shared (`shared`). */

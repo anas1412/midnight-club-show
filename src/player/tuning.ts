@@ -33,3 +33,6 @@ export const VIEW = {
   armIn: 20,
   armOut: 5,
 };
+
+/** First steps are learnt by doing them: the hints go for good once the player has looked about this many pixels and walked this many metres. */
+export const FIRST_STEPS = { look: 600, walk: 2.5 };

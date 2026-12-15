@@ -12,6 +12,7 @@ import { lamp, type LampProp } from './lamp';
 import type { HouseLights } from './lights';
 import { PALETTE, type Kit, type Prop } from './kit';
 import { tv, type TvProp } from './tv';
+import { fittings, type Fittings } from './sconce';
 import { wallPieces } from './pieces';
 
 /** The cinema, upstairs. */
@@ -25,6 +26,8 @@ export interface Room {
   gramophone: GramophoneProp;
   tv: TvProp;
   projector: ProjectorProp;
+  /** The room's own light fittings: sconces and the chandelier (sconce.ts). */
+  fittings: Fittings;
   /** Shows or hides the room. Babylon's lights are not in it, so hiding it changes no shader. */
   show(shown: boolean): void;
 }
@@ -127,9 +130,17 @@ export function buildRoom(k: Kit, lights: HouseLights): Room {
   }
   s.add(group, s.box(5.3, 0.018, 3.98), mats.rug, { x: 0, y: 0.009, z: 0.25, cast: false });
 
-  const lamps = lights.lamps.map((pool, i) => lamp(k, pool, lights.shadows[i]));
+  const lamps = lights.lamps.map((_, i) => lamp(k, lights, i));
   const gram = gramophone(k), set = tv(k), proj = projector(k);
-  const room: Room = { group, boxes: [], seats: [], lamps, gramophone: gram, tv: set, projector: proj, show: (shown) => group.setEnabled(shown) };
+  // Sconces either side of the screen and either side of the projector; the chandelier from the rose.
+  const lit = fittings(k, lights, 'cinema', group, ({ sconce, chandelier }) => {
+    sconce(-3.1, -D, 0);
+    sconce(3.1, -D, 0);
+    sconce(-1.5, D, Math.PI);
+    sconce(1.3, D, Math.PI);
+    chandelier(0, 0, H);
+  });
+  const room: Room = { group, boxes: [], seats: [], lamps, gramophone: gram, tv: set, projector: proj, fittings: lit, show: (shown) => group.setEnabled(shown) };
 
   const make: Record<string, () => Prop> = {
     futon: () => futon(k), wingback: () => wingback(k), armchair: () => armchair(k),

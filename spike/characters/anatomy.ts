@@ -1,7 +1,7 @@
 // What a species is made of, as plain data: bones, the shapes of its body, its eyes, and the
 // measurements clothes and accessories are fitted to. No three.js and no Babylon scene objects:
 // this runs in the tailoring worker as well as on the page.
-import type { Build } from '../../src/characters/cast/build';
+import type { Build } from '../../src/characters/cast/proportions';
 import type { Prim, V3 } from '../../src/characters/sdf';
 import type { BoneSpec, EyeSpec } from '../../src/characters/spec';
 

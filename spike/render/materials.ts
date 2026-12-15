@@ -112,13 +112,22 @@ export interface Materials {
   readonly all: Material[];
 }
 
-export function createMaterials(scene: Scene): Materials {
+/** The generated surfaces, each drawn once, on first ask: shared by every material library made from it. */
+export type Surfaces = (name: SurfaceName) => SurfaceMaps;
+export function surfaces(scene: Scene): Surfaces {
   const textures = new Map<SurfaceName, SurfaceMaps>();
-  const tex = (name: SurfaceName): SurfaceMaps => {
+  return (name) => {
     let t = textures.get(name);
     if (!t) { t = surfaceMaps(scene, name); textures.set(name, t); }
     return t;
   };
+}
+
+/**
+ * A library of materials, each made once on first ask. Two libraries share nothing but `tex`'s
+ * textures: each room of the house has its own, so it can be lit by its own bounce (world/bounce.ts).
+ */
+export function createMaterials(scene: Scene, tex: Surfaces = surfaces(scene)): Materials {
   const cache = new Map<string, PBRMaterial>();
   const cached = (key: string, make: () => PBRMaterial): PBRMaterial => {
     let m = cache.get(key);

@@ -1,88 +1,99 @@
-// Every light the house will ever have (src/world/lights.ts), as Babylon lights, made before anything
-// else and kept throughout, dimmed to nothing where not wanted: a light arriving later would have
-// every surface's shader built again mid-game. Converted as the Phase 0 conversion notes (docs/BABYLON_PLAN.md) established:
-// - spot: Babylon's angle is the full cone (three's angle × 2), glTF falloff (three's range
-//   window), inner angle = cone × (1 − penumbra), range = distance. three's decay of 1.6 on the
-//   lamps has no Babylon equivalent: Babylon's is 2.
-// - point: glTF falloff, range = distance.
-// - hemisphere: three divides it by π and Babylon does not; no specular.
-// - shadows: ShadowGenerator at the game's map size, PCF at medium quality, bias |b| + 0.0002.
-import {
-  Color3, DirectionalLight, HemisphericLight, Light, PointLight, ShadowGenerator, SpotLight, Vector3, type Scene,
-} from '@babylonjs/core';
-import { HALL, LAYOUT, UP } from '../../src/world/layout';
+// How the house is lit: by its light fittings, each a real thing in a room, and nothing else.
+//
+// - Every light belongs to a fitting that makes it: the cinema's floor lamps, sconces and chandelier
+//   (lamp.ts, sconce.ts), the hall's paper lantern (hall.ts), the screen (screen.ts). A fitting's
+//   light leaves by its openings: a shaded bulb gives a cone out of each open end of its shade, never
+//   a bare point beside a wall or ceiling (seen, Phase 0: a bare bulb 0.2 m off the wallpaper burnt it
+//   white). A paper lantern, which glows all round, is a point.
+// - Physical: Babylon's default falloff (inverse square), intensities in candela, set from the bulb.
+//   How bright a light is depends only on its switch (the house lights dim for the film), never on
+//   where the camera is.
+// - Each room's light stays in it. The floor lamps' pools cast shadows, and so keep to the cinema.
+//   Every other bulb is in its room's ClusteredLightContainer (Babylon's clustered lighting: any
+//   number of lights for the cost of about one in each material), which cannot cast shadows, so the
+//   other room's meshes are excluded from it (excludeRoom()): no light through floors or walls.
+// - Soft light between surfaces is the house's own bounce (bounce.ts), captured from these lights.
+//
+// The street, with the moon, sky and porch lamp, is not built in the spike (world/index.ts), so it
+// has no lights here: they come with it, by the same rules.
+import { ClusteredLightContainer, ShadowGenerator, SpotLight, Vector3, type AbstractMesh, type Light, type Scene } from '@babylonjs/core';
+import { LAYOUT, UP } from '../../src/world/layout';
 import { lin } from '../render/materials';
+import type { RoomName } from './bounce';
 
-/** The lamps' amber. */
+/** A warm filament's colour. */
 export const AMBER = 0xffb868;
 
+
 export interface HouseLights {
-  /** Soft light from all round: warm lamplight indoors, cool moonlight out. */
-  fill: HemisphericLight;
-  /** The floor lamps' pools of light, lampA then lampB of the layout. */
+  /** The floor lamps' pools of light, out of the bottom of their shades: lampA then lampB of the layout. */
   lamps: SpotLight[];
-  /** Each lamp's shadows. */
+  /** Each pool's shadows. */
   shadows: ShadowGenerator[];
-  /** The lamp in the porch over the front door. */
-  porch: PointLight;
-  /** The moon over the street. */
-  moon: DirectionalLight;
-  /** The lantern hanging in the hall. It casts no shadow. */
-  hall: PointLight;
+  /** Each room's shadowless bulbs (see the top). Fittings add theirs as they are built. */
+  clusters: Record<RoomName, ClusteredLightContainer>;
+  /**
+   * Each room's lights that cast no shadow, kept to it by excludeRoom(): its cluster, and any light
+   * the cluster cannot hold (the screen's area light), which its fitting adds here.
+   */
+  shadowless: Record<RoomName, Light[]>;
+  /** Keeps a room's shadowless light off `meshes`: they are in, or move into, another room. */
+  excludeRoom(room: RoomName, meshes: AbstractMesh[]): void;
+  /** Lets a room's shadowless light reach `meshes` again. */
+  includeRoom(room: RoomName, meshes: AbstractMesh[]): void;
   /** All of them. */
   all: Light[];
 }
 
-/** Sets a light's colour as three's light.color: diffuse and specular both. */
-function tint(l: Light, hex: number): void {
-  l.diffuse = lin(hex);
-  l.specular = lin(hex);
-}
-
-/** The pool of light under a lamp's shade, which casts the shadows (props/lamp.ts lampLight()), at its world place. */
-function lampLight(scene: Scene, name: string, x: number, z: number, shadowSize: number): { pool: SpotLight; shadow: ShadowGenerator } {
-  // three: SpotLight(AMBER, 0, distance 9, angle 1.15, penumbra 0.9, decay 1.6), over the lamp's foot at the bulb's height, pointing down.
-  const angle = 1.15, penumbra = 0.9, distance = 9;
-  const pool = new SpotLight(name, new Vector3(x, UP + 1.5, z), new Vector3(0, -1, 0), angle * 2, 1, scene);
-  pool.falloffType = Light.FALLOFF_GLTF;
-  pool.innerAngle = angle * 2 * (1 - penumbra);
-  pool.range = distance;
+/**
+ * A floor lamp's pool: out of the open bottom of its shade, from the bulb (1.5 m up, in the cinema,
+ * over the lamp's foot) down. The shade's lower rim, 0.32 m out and 0.13 m below the bulb, opens it
+ * to about 135 degrees; soft-edged, as through cloth.
+ */
+function lampPool(scene: Scene, name: string, x: number, z: number, shadowSize: number): { pool: SpotLight; shadow: ShadowGenerator } {
+  const pool = new SpotLight(name, new Vector3(x, UP + 1.5, z), new Vector3(0, -1, 0), 2.35, 2, scene);
   pool.intensity = 0;
-  tint(pool, AMBER);
+  pool.diffuse = lin(AMBER);
+  pool.specular = lin(AMBER);
   const shadow = new ShadowGenerator(shadowSize, pool);
   shadow.usePercentageCloserFiltering = true;
   shadow.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-  shadow.bias = Math.abs(-0.0008) + 0.0002;
+  shadow.bias = 0.001;
   shadow.normalBias = 0.03;
   pool.shadowMinZ = 0.2;
-  pool.shadowMaxZ = distance;
+  pool.shadowMaxZ = 9;
   return { pool, shadow };
 }
 
 export function houseLights(scene: Scene, shadowSize: number): HouseLights {
-  // three: HemisphereLight(0xffe2bd, 0x3a261a, 0.8), straight up.
-  const fill = new HemisphericLight('fill', new Vector3(0, 1, 0), scene);
-  tint(fill, 0xffe2bd);
-  fill.groundColor = lin(0x3a261a);
-  fill.specular = Color3.Black();
-  fill.intensity = 0.8 / Math.PI;
   const made = ['lampA', 'lampB'].map((name) => {
     const at = LAYOUT.find((p) => p.prop === name)!;
-    return lampLight(scene, name, at.x, at.z, shadowSize);
+    return lampPool(scene, name, at.x, at.z, shadowSize);
   });
-  // three: PointLight(0xffc27a, 0, 7, 2). The game never moves it from the origin (it is made in
-  // lights.ts and nothing positions it), so neither does this.
-  const porch = new PointLight('porch', Vector3.Zero(), scene);
-  porch.falloffType = Light.FALLOFF_GLTF; porch.range = 7; porch.intensity = 0;
-  tint(porch, 0xffc27a);
-  // three: PointLight(0xffc98a, 0, 9, 2), where the hall's lantern holds it (hall.ts).
-  const hall = new PointLight('hallLantern', new Vector3((HALL.x0 + HALL.x1) / 2 - 0.4, HALL.height - 0.7, 1.1), scene);
-  hall.falloffType = Light.FALLOFF_GLTF; hall.range = 9; hall.intensity = 0;
-  tint(hall, 0xffc98a);
-  // three: DirectionalLight(0x9fb4ff, 0) from (-7, 11, 16) toward (0, 2, 4).
-  const moon = new DirectionalLight('moon', new Vector3(0, 2, 4).subtract(new Vector3(-7, 11, 16)).normalize(), scene);
-  moon.intensity = 0;
-  tint(moon, 0x9fb4ff);
+  const clusters: Record<RoomName, ClusteredLightContainer> = {
+    cinema: new ClusteredLightContainer('cinemaBulbs', [], scene),
+    hall: new ClusteredLightContainer('hallBulbs', [], scene),
+  };
+  for (const c of Object.values(clusters)) if (!c.isSupported) throw new Error('Clustered lighting is not supported on this device: the house cannot be lit');
   const lamps = made.map((m) => m.pool);
-  return { fill, lamps, shadows: made.map((m) => m.shadow), porch, moon, hall, all: [fill, ...lamps, porch, hall, moon] };
+  const shadowless: Record<RoomName, Light[]> = { cinema: [clusters.cinema], hall: [clusters.hall] };
+  return {
+    lamps,
+    shadows: made.map((m) => m.shadow),
+    clusters,
+    shadowless,
+    excludeRoom(room, meshes) {
+      for (const l of shadowless[room]) {
+        const out = l.excludedMeshes;
+        for (const m of meshes) if (!out.includes(m)) out.push(m);
+      }
+    },
+    includeRoom(room, meshes) {
+      for (const l of shadowless[room]) {
+        const out = l.excludedMeshes;
+        for (const m of meshes) { const i = out.indexOf(m); if (i >= 0) out.splice(i, 1); }
+      }
+    },
+    get all() { return [...lamps, ...shadowless.cinema, ...shadowless.hall]; },
+  };
 }

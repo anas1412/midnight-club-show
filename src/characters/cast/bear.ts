@@ -4,7 +4,8 @@ import type { Materials } from '../../render/materials/library';
 import { perch, pressed, seat, type Brow } from './hats';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim } from '../sdf';
-import type { CharacterSpec, GarmentSpec } from '../spec';
+import type { GarmentSpec } from '../spec';
+import type { DressedSpec } from '../dressed';
 import { ball, bipedBones, bowTie, fingers, grow, limbs, nose, sleeves, trouserLegs, type Build, type LimbLook, type Part } from './build';
 
 /** The Bear: "the host". The biggest guest. Fez, bottle-green smoking jacket, bow tie. */
@@ -81,7 +82,7 @@ function dress(rig: Rig, mats: Materials, fit: Brow): void {
   fingers(rig, B, LOOK.handR, PAW);
 }
 
-export function bear(): CharacterSpec {
+export function bear(): DressedSpec {
   const prims = body(), fit = perch(prims, 0.01, 0, 0.08);
   return {
     name: 'Bear',

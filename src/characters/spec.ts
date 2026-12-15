@@ -1,5 +1,3 @@
-import type { Materials } from '../render/materials/library';
-import type { Rig } from './rig';
 import type { Prim, V3 } from './sdf';
 
 export interface BoneSpec { name: string; parent: string | null; pos: V3 }
@@ -48,6 +46,4 @@ export interface CharacterSpec {
   tailSeat?: number;
   /** Size of the scales on a guest with bare hide instead of fur: scales per metre. */
   scales?: number;
-  /** Adds the rigid extras: hat, tie, nose. */
-  dress?: (rig: Rig, mats: Materials) => void;
 }

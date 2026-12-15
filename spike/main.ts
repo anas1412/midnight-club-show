@@ -8,12 +8,15 @@ import HavokPhysics from '@babylonjs/havok';
 import havokWasm from '@babylonjs/havok/lib/esm/HavokPhysics.wasm?url';
 import {
   KeyboardEventTypes, Constants,
-  CharacterSupportedState, Color4, Engine, FollowCamera, FreeCamera, MeshBuilder, HavokPlugin, PBRMaterial, PhysicsCharacterController, Quaternion, Scene,
-  PhysicsRaycastResult, SnapshotRenderingHelper, WebGPUCacheRenderPipeline, Tools, Vector3, WebGPUEngine, type AbstractMesh, type FollowCameraMouseWheelInput, type FollowCameraPointersInput,
+  CharacterSupportedState, Color4, MultiMaterial, Engine, FollowCamera, FreeCamera, MeshBuilder, HavokPlugin, PBRMaterial, PhysicsCharacterController, Quaternion, Scene,
+  PhysicsRaycastResult, SnapshotRenderingHelper, WebGPUCacheRenderPipeline, type Material, Tools, Vector3, WebGPUEngine, type AbstractMesh, type FollowCameraMouseWheelInput, type FollowCameraPointersInput,
 } from '@babylonjs/core';
 import { buildColliders } from './colliders';
 import { buildGuest, idle, SPECIES, Workshop, type Guest } from './characters';
 import { buildHouse } from './world';
+import { ScreenShare } from '../src/show/share';
+import { damp, lerp } from '../src/core/math';
+import { createMaterials } from './render/materials';
 import { loadSettings, saveSettings } from '../src/core/settings';
 import { qualityFor } from '../src/render/quality';
 import { applyLook } from './look';
@@ -40,6 +43,9 @@ if (hasGpu) {
   adapterInfo = adapter?.info ? { vendor: adapter.info.vendor, architecture: adapter.info.architecture, device: adapter.info.device, description: adapter.info.description } : adapter ? 'adapter, no info' : 'no adapter';
   log('WebGPU adapter:', adapterInfo);
 }
+// Babylon's own assets (the area lights' LTC table) come from the game's server, not Babylon's CDN:
+// spike/public/babylon mirrors https://assets.babylonjs.com/core.
+Tools.AssetBaseUrl = new URL(`${import.meta.env.BASE_URL}babylon`, location.href).href;
 const wantWebGL = params.get('engine') === 'webgl';
 // Babylon's deterministic lockstep: physics (and the character controller with it) advances in fixed
 // 1/60 s steps, at most four a frame, so a slow or stalled frame never moves anyone in one leap.
@@ -93,10 +99,16 @@ const workshop = new Workshop();
 const tailor = (species: 'fox' | 'rat') => workshop.make({ species, garments: SPECIES[species]().outfit.garments, cell: QUALITY.bodyCell });
 const foxCut = tailor('fox'), ratCut = tailor('rat');
 const house = await buildHouse(scene, QUALITY);
-const fox = await buildGuest(scene, { species: 'fox', quality: QUALITY, mats: house.mats, workshop, tailored: foxCut });
-const rat = await buildGuest(scene, { species: 'rat', quality: QUALITY, mats: house.mats, workshop, tailored: ratCut });
+// Each guest its own materials (on the house's textures): it carries the light of the room it is in (world/bounce.ts).
+const fox = await buildGuest(scene, { species: 'fox', quality: QUALITY, mats: createMaterials(scene, house.textures), workshop, tailored: foxCut });
+const rat = await buildGuest(scene, { species: 'rat', quality: QUALITY, mats: createMaterials(scene, house.textures), workshop, tailored: ratCut });
 workshop.close();
 buildColliders(scene, house.room.boxes, house.hall.boxes);
+/** The materials of `meshes`, once each. */
+/** Every material on `meshes`, a multi-material's parts included. */
+const materialsOf = (meshes: AbstractMesh[]): Material[] => [...new Set(meshes.flatMap((m) => (m.material instanceof MultiMaterial ? m.material.subMaterials : [m.material])).filter((m): m is Material => !!m))];
+// A guest dressed anew has new materials: they take its room's light at once.
+for (const g of [fox, rat]) g.onMeshesChanged.add(() => { if (house.enter(g, g.meshes, materialsOf(g.meshes), house.bounce.roomAt(g.root.position), true)) rerecord(`${g.name} dressed`); });
 const castFrom = (g: Guest): void => { for (const gen of house.shadows) for (const m of g.casters) gen.addShadowCaster(m, false); };
 castFrom(fox); castFrom(rat);
 log('Built in', Math.round(performance.now() - t0), 'ms:', house.statics.length, 'house meshes,', house.lights.length, 'lights,', house.casters.length, 'house shadow casters');
@@ -359,6 +371,15 @@ function rerecord(why: string, change?: () => void): void {
 }
 const moving: AbstractMesh[] = [...walker.meshes, ...stander.meshes, ...house.moving];
 if (params.get('camera') === 'follow') useCamera('follow');
+// The show, as the game runs it (src/main.ts): a screen shared from this browser goes up on the big
+// screen and starts the show; the show key hides and shows it again; the house lights go down as
+// it comes up. The network half (other guests seeing it) is not in the spike.
+const share = new ScreenShare();
+let showOn = false, showLevel = 0;
+share.onChange = (active) => {
+  house.screen.setSource(active ? share : null);
+  showOn = active;
+};
 // The game's UI in Babylon GUI (spike/ui): HUD, pause screen, talkers, plates on the props.
 const ui = await mountUI(scene, engine, {
   rerecord: snapshot ? (why) => rerecord(why) : null,
@@ -368,16 +389,27 @@ const ui = await mountUI(scene, engine, {
   position: () => controller.getPosition(),
   faces: house.hall.faces,
   looking: () => cameraMode === 'follow',
+  taught: settings.taught,
+  onTaught: () => { settings.taught = true; saveSettings(settings); },
+  onShow: () => { if (!share.active) return false; showOn = !showOn; return true; },
+  onShare: () => { if (share.own && share.active) share.stop(); else void share.start(); },
 });
+// The props' plates stand where their props do: lit by that room's bounce.
+for (const p of Object.values(ui.plates)) if (p) house.enter(p, [p.mesh], [p.material], house.bounce.roomAt(p.mesh.getAbsolutePosition()));
 
 let time = 0;
 scene.onBeforeRenderObservable.add(() => {
   const dt = engine.getDeltaTime() / 1000;
   time += dt;
-  // No film plays in the spike and the front door stays shut: the house is lit for that, from where the camera is.
-  const shownChanged = house.atmosphere.update({ eye: scene.activeCamera!.globalPosition, doorOpen: 0, showLevel: 0, time });
+  // The show comes up and goes down over about a second, as the game eases it. The front door stays shut in the spike.
+  showLevel = lerp(showLevel, showOn ? 1 : 0, damp(2.2, dt));
+  ui.setShow(showOn, share.own && share.active, share.active);
+  const shownChanged = house.atmosphere.update({ eye: scene.activeCamera!.globalPosition, doorOpen: 0, showLevel });
   if (shownChanged) rerecord('shown');
-  house.screen.update(time, 0);
+  house.bounce.update();
+  // Each guest lit by the bounce of the room it stands in; a new texture bound is a new recording.
+  for (const g of [fox, rat]) if (house.enter(g, g.meshes, materialsOf(g.meshes), house.bounce.roomAt(g.root.position))) rerecord(`${g.name} in another room`);
+  house.screen.update(time, showLevel);
   house.sync();
   ui.update(dt);
   const p = controller.getPosition();
@@ -407,6 +439,8 @@ engine.runRenderLoop(() => scene.render());
 log('Render loop started; waiting for the scene to be ready');
 await scene.whenReadyAsync();
 await look?.ready;
+await house.bounce.ready;
+log('Bounce: each room captured and filtered');
 // Frozen only now: a PBR material frozen before the environment is set keeps its first shader.
 house.freeze();
 log('Look:', look ? 'environment, ACES, bloom and grade on' : 'off (?look=0)');
@@ -472,6 +506,8 @@ function walkStairs(way: 'up' | 'down'): Promise<unknown> {
 Object.assign(window, {
   spike: {
     report, engine, scene, controller, fox, rat, heights, walkStairs, ui, house,
+    /** Every guest the spike can build (?walker=<id>), so checks cover all of them without listing any. */
+    guests: Object.keys(SPECIES),
     get snapshot() { return engine.snapshotRendering; },
     setSnapshot(on: boolean) { if (!snapshot) return false; if (on && !engine.snapshotRendering) snapshot.enableSnapshotRendering('api'); if (!on && engine.snapshotRendering) snapshot.disableSnapshotRendering('api'); return engine.snapshotRendering; },
     camera: (mode: 'view' | 'follow') => useCamera(mode),

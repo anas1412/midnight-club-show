@@ -10,7 +10,8 @@ import {
 import type { Quality } from '../../src/render/quality';
 import { HALL, UP } from '../../src/world/layout';
 import { Shapes, data, euler, type PartData } from '../render/geometry';
-import { createMaterials, type Materials } from '../render/materials';
+import { createMaterials, surfaces, type Materials, type Surfaces } from '../render/materials';
+import { bounce, type Bounce, type RoomName } from './bounce';
 import { frontDoor, type FrontDoor } from './fixtures';
 import { buildHall, type Hall } from './hall';
 import type { Kit } from './kit';
@@ -25,9 +26,11 @@ export { SCREEN } from './screen';
 
 export interface House {
   mats: Materials;
+  /** The generated surfaces, shared by every material library (render/materials.ts surfaces()). */
+  textures: Surfaces;
   /** Every mesh of the house: walls, furniture and fixtures, merged by material, and the parts that move or change. */
   statics: AbstractMesh[];
-  /** Every light of the house, made now and kept: the screen's spill is among them, disabled while the screen is dark. */
+  /** Every light of the house, made now and kept. */
   lights: Light[];
   /** The lamps' shadow generators. Every caster of the house is already in them. */
   shadows: ShadowGenerator[];
@@ -46,6 +49,15 @@ export interface House {
   houseLights: HouseLights;
   /** How the house is lit this moment: call update() every frame. */
   atmosphere: Atmosphere;
+  /** The light each room throws back on itself (bounce.ts): call update() every frame after atmosphere.update(). */
+  bounce: Bounce;
+  /**
+   * Puts something that moves about the house (a guest, a plate) in `room`'s light: that room's bounce
+   * on `materials`, and only that room's shadowless lights on `meshes`. A no-op when `key` is already
+   * there, unless its meshes or materials changed (`force`). Returns whether anything changed: a
+   * recorded snapshot must then be recorded again.
+   */
+  enter(key: object, meshes: AbstractMesh[], materials: Material[], room: RoomName, force?: boolean): boolean;
   screenSize: typeof SCREEN;
   /** The test scene.pick needs for the house's pick targets, which are unseen (default pick skips those): scene.pick(x, y, house.pickable). */
   pickable(mesh: AbstractMesh): boolean;
@@ -80,20 +92,23 @@ function under(root: Node): Node[] {
 
 export async function buildHouse(scene: Scene, quality: Quality): Promise<House> {
   // The worker's baked textures are not used: the surfaces are drawn on the GPU (render/textures.ts).
-  const mats = createMaterials(scene);
+  // Each room its own materials (sharing the textures), so each can be lit by its own bounce.
+  const tex = surfaces(scene);
+  const mats = createMaterials(scene, tex), hallMats = createMaterials(scene, tex);
   const still: Material[] = [];
   let dirty = false;
   const kit: Kit = { scene, s: new Shapes(scene), mats, changed: () => { dirty = true; }, still: (m) => { still.push(m); } };
 
   const lights = houseLights(scene, quality.shadowSize);
-  const hall = buildHall(kit, quality.mirror);
+  const hallKit: Kit = { ...kit, mats: hallMats };
+  const hall = buildHall(hallKit, lights, quality.mirror);
   const room = buildRoom(kit, lights);
-  const screen = showScreen(kit, new Vector3(0, UP, -ROOM.halfDepth), 0);
-  const door = frontDoor(kit);
+  const screen = showScreen(kit, lights, new Vector3(0, UP, -ROOM.halfDepth), 0);
+  const door = frontDoor(hallKit);
   door.object.position.set(0, 0, HALL.z1);
   door.object.rotationQuaternion = euler(0, Math.PI, 0);
 
-  // Lit moment by moment from where the camera is, as the game's frame loop does (atmosphere.ts).
+  // The switches, and which rooms are drawn (atmosphere.ts).
   const air = atmosphere(scene, lights, room, hall);
   door.setOpen(0);
 
@@ -119,14 +134,43 @@ export async function buildHouse(scene: Scene, quality: Quality): Promise<House>
     }
   }
   hall.mirror.place();
+  const meshesOf = (...nodes: TransformNode[]): AbstractMesh[] => nodes.flatMap((n) => under(n).filter((c): c is AbstractMesh => 'getTotalVertices' in c));
+  // Each room's shadowless light kept to it: no light through the floor between them (lights.ts).
+  const cinemaMeshes = meshesOf(room.group, screen.object), hallMeshes = meshesOf(hall.group, door.object);
+  lights.excludeRoom('cinema', hallMeshes);
+  lights.excludeRoom('hall', cinemaMeshes);
+  // Each room captured from its middle at eye height, with the house lights up, seeing the whole
+  // house: the other room's light down or up the stairwell is in its bounce.
+  const whole = [...cinemaMeshes, ...hallMeshes];
+  const at = (eye: Vector3) => () => air.update({ eye, doorOpen: 0, showLevel: 0 });
+  const cinemaEye = new Vector3(0, UP + 1.6, 0), hallEye = new Vector3((HALL.x0 + HALL.x1) / 2, 1.6, (HALL.z0 + HALL.z1) / 2);
+  const light = bounce(scene, [
+    { name: 'cinema', at: cinemaEye, meshes: cinemaMeshes, seen: whole, light: at(cinemaEye), level: () => room.fittings.level },
+    { name: 'hall', at: hallEye, meshes: hallMeshes, seen: whole, light: at(hallEye), level: () => hall.lantern.level },
+  ]);
   for (const gen of lights.shadows) for (const m of casters) gen.addShadowCaster(m, false);
 
   const engine = scene.getEngine();
+  /** The room each thing that moves about is in (enter()). */
+  const rooms = new Map<object, RoomName>();
   return {
-    mats, statics, casters, moving, screen, room, hall, door, houseLights: lights,
-    lights: [...lights.all, screen.spill],
+    mats, textures: tex, statics, casters, moving, screen, room, hall, door, houseLights: lights,
+    lights: lights.all,
     shadows: lights.shadows,
     atmosphere: air,
+    bounce: light,
+    enter(key, meshes, materials, place, force = false) {
+      const was = rooms.get(key);
+      let changed = light.follow(key, materials, place, force);
+      if (was !== place || force) {
+        for (const r of ['cinema', 'hall'] as const) {
+          if (r === place) lights.includeRoom(r, meshes); else lights.excludeRoom(r, meshes);
+        }
+        rooms.set(key, place);
+        changed = true;
+      }
+      return changed;
+    },
     screenSize: SCREEN,
     pickable: (m) => m.isPickable && m.isEnabled(),
     sync() {

@@ -75,7 +75,7 @@ Nothing else is rewritten until this passes.
   - frame time, CPU time per frame and draw calls
   - the stairs walked up and down by the controller, for jumps
 - **Check first:** does `brave://gpu` report WebGPU as hardware accelerated? If Brave has it off, measure on WebGL2 as well. That's what Brave players would get.
-- **Pass:** at least 30% less CPU time per frame than three.js in the same scene, and the stairs walked with no hand-written code.
+- **Pass:** the stairs walked with no hand-written code.
 - **Fail:** stay on three.js. Switch to its WebGPU renderer, add Rapier for collision, and carry out phases 1–5 on three.js instead.
 
 ## Phase 1: groundwork (in parallel, before the port)

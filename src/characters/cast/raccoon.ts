@@ -4,7 +4,8 @@ import type { Materials } from '../../render/materials/library';
 import { brow, oval, seat, type Brow } from './hats';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim, type V3 } from '../sdf';
-import type { CharacterSpec, GarmentSpec } from '../spec';
+import type { GarmentSpec } from '../spec';
+import type { DressedSpec } from '../dressed';
 import { ARM_DROP, along, ball, bipedBones, fingers, grow, limbs, mirror, nose, sleeves, trouserLegs, whiskers, type Build, type LimbLook, type Part } from './build';
 
 /** The Raccoon: "the card sharp". Stocky, masked, ringed tail. Dealer's eyeshade, striped shirt, black waistcoat, sleeve garters. */
@@ -96,7 +97,7 @@ function dress(rig: Rig, mats: Materials, fit: Brow): void {
   fingers(rig, B, LOOK.handR, DARK);
 }
 
-export function raccoon(): CharacterSpec {
+export function raccoon(): DressedSpec {
   const prims = body(), fit = brow(prims, 1.212);
   return {
     name: 'Raccoon',

@@ -23,6 +23,7 @@ import { AdvancedDynamicTexture } from '@babylonjs/gui';
 import { Bindings, type Action } from '../../src/core/bindings';
 import { detectLayout, inferLayout, labelFor } from '../../src/core/keyboard-layout';
 import type { QualityLevel } from '../../src/core/settings';
+import { FIRST_STEPS } from '../../src/player/tuning';
 import { StateMachine } from '../../src/core/state';
 import type { MenuActions, MenuStep } from '../../src/ui/menu';
 import { Hud } from './hud';
@@ -44,7 +45,6 @@ const TAKEN: Record<PropName, MenuStep> = { book: { step: 'host' }, phone: { ste
 /** Keys of the game the spike has nothing behind: they say so, and their legend lines are dimmed. */
 const MISSING: Partial<Record<Action, string>> = {
   view: 'Leaning in to watch is not in the spike yet',
-  share: 'Screen sharing is not in the spike yet',
   music: 'Music is not in the spike yet',
 };
 const NETWORK = 'Rooms need the network, which the spike does not have yet';
@@ -61,8 +61,16 @@ export interface UIOptions {
   quality: QualityLevel;
   /** Chooses another picture quality. */
   onQuality: (level: QualityLevel) => void;
-  /** Where the player stands, for the first-steps hints: they go once the player has walked 2.5 m. */
+  /** Where the player stands, for the first-steps hints (FIRST_STEPS): they go once the player has walked and looked about. */
   position?: () => { x: number; z: number };
+  /** The player has learnt the first steps before (settings.taught): the hints stay away. */
+  taught: boolean;
+  /** Told once, when the player has just learnt them: remember it (settings.taught), as the game does. */
+  onTaught: () => void;
+  /** The show key: starts or stops the show. Returns false when nothing is shared, so there is no show. */
+  onShow: () => boolean;
+  /** The share key: shares a screen, or stops sharing ours. Called from the key press (the browser's picker needs one). */
+  onShare: () => void;
   /** Whether the camera in use follows the mouse: the pointer is locked to the canvas, and the look hint offered, only then. */
   looking?: () => boolean;
 }
@@ -79,6 +87,8 @@ export interface SpikeUI {
   readonly paused: boolean;
   /** Takes up a prop (its plates take the mouse and keys) or puts it down with null. */
   use(prop: PropName | null): void;
+  /** The show's keys in the legend, as the game's hud.setShow(): lit while it runs, the share key while sharing, offered while a screen is shared. */
+  setShow(running: boolean, sharing: boolean, shared: boolean): void;
   /** Once a frame. `voices`: who is talking (none in the spike, which has no voice chat). */
   update(dt: number, voices?: Voiced[]): void;
   dispose(): void;
@@ -116,8 +126,9 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
   state.on((to) => hud.setState(to));
   state.go('room');
   hud.setState('room');
-  // The spike shares no screen, so there is no show and its key is not offered (as in the game with nothing shared).
+  // Nothing is shared yet: the show's key is not offered (main sets it as sharing starts and stops).
   hud.setShow(false, false, false);
+  hud.setTaught(options.taught);
   // The mouse looks about while the pointer is locked to the canvas, as in the game (src/main.ts):
   // a click in the room takes the lock, the pause screen gives it back, carrying on takes it again,
   // and losing it any other way (the browser's own Escape) pauses. Babylon's engine owns the lock.
@@ -164,6 +175,14 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
   const clicks: Observer<PointerInfo> = scene.onPointerObservable.add(() => {
     if (state.current === 'room' && !using) lockPointer();
   }, PointerEventTypes.POINTERDOWN);
+  // How far the mouse has looked about, for the first steps, as the game counts it (src/main.ts):
+  // the mouse's own movement while it turns the view.
+  const learnt = { look: 0, walk: 0, at: options.position?.() ?? null, done: options.taught };
+  const looks: Observer<PointerInfo> = scene.onPointerObservable.add((info) => {
+    if (learnt.done || state.current !== 'room' || using || !(options.looking?.() ?? false)) return;
+    const e = info.event as PointerEvent;
+    learnt.look += Math.abs(e.movementX) + Math.abs(e.movementY);
+  }, PointerEventTypes.POINTERMOVE);
 
   // --- Keys, through the scene's own keyboard observable (the canvas has the focus once clicked).
   const keys: Observer<KeyboardInfo> = scene.onKeyboardObservable.add((info) => {
@@ -181,7 +200,9 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
       return;
     }
     if (state.current !== 'room') return;
-    if (action === 'show') { hud.say(`Share a screen first: ${labelFor(bindings.primary('share'), hud.currentLayout)}`); return; }
+    // The show is a shared screen, as in the game (src/main.ts): main shares and runs it.
+    if (action === 'show') { if (!options.onShow()) hud.say(`Share a screen first: ${labelFor(bindings.primary('share'), hud.currentLayout)}`); return; }
+    if (action === 'share') { options.onShare(); return; }
     const missing = MISSING[action];
     if (missing) hud.say(missing);
   }, KeyboardEventTypes.KEYDOWN);
@@ -197,13 +218,13 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
 
   // --- The frame counter, as src/main.ts counts it: over half a second, with the slowest frame in that time.
   const counted = { frames: 0, since: performance.now(), last: performance.now(), worst: 0 };
-  const walked = { distance: 0, at: options.position?.() ?? null };
   let time = 0;
 
   return {
     adt, hud, talkers, plates, state, bindings,
     get paused() { return state.current === 'paused'; },
     use,
+    setShow: (running, sharing, shared) => hud.setShow(running, sharing, shared),
     update(dt: number, voices: Voiced[] = []): void {
       time += dt;
       const now = performance.now();
@@ -214,13 +235,13 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
         hud.setFps((counted.frames * 1000) / (now - counted.since), counted.worst);
         counted.frames = 0; counted.worst = 0; counted.since = now;
       }
-      if (options.position && walked.distance < 2.5) {
+      // First steps are learnt by doing them: once the player has walked and looked about, the hints go for good.
+      if (!learnt.done && options.position) {
         const p = options.position();
-        if (walked.at) walked.distance += Math.hypot(p.x - walked.at.x, p.z - walked.at.z);
-        walked.at = { x: p.x, z: p.z };
-        if (walked.distance >= 2.5) hud.setTaught(true);
+        if (learnt.at) learnt.walk += Math.hypot(p.x - learnt.at.x, p.z - learnt.at.z);
+        learnt.at = { x: p.x, z: p.z };
+        if (learnt.look > FIRST_STEPS.look && learnt.walk > FIRST_STEPS.walk) { learnt.done = true; hud.setTaught(true); options.onTaught(); }
       }
-      hud.setLookHint(looking());
       if (wasLocked && !engine.isPointerLock && state.current === 'room' && !using) state.go('paused');
       wasLocked = engine.isPointerLock;
       hud.update(dt);
@@ -230,6 +251,7 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
     dispose(): void {
       scene.onKeyboardObservable.remove(keys);
       scene.onPointerObservable.remove(clicks);
+      scene.onPointerObservable.remove(looks);
       engine.onResizeObservable.remove(resized);
       for (const p of Object.values(plates)) p.dispose();
       adt.dispose();

@@ -11,7 +11,7 @@
 import { Mesh, MeshBuilder, PhysicsAggregate, PhysicsShapeType, Quaternion, Vector3, VertexData, type Scene } from '@babylonjs/core';
 import type { Box } from '../src/world/colliders';
 import { HALL, STAIRS, UP, WALL, WELL } from '../src/world/layout';
-import { ROOM } from '../src/world/room';
+import { ROOM } from '../src/world/layout';
 
 export function buildColliders(scene: Scene, roomBoxes: Box[], hallBoxes: Box[]): void {
   let n = 0;

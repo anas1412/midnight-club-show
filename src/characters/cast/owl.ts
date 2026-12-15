@@ -3,7 +3,8 @@ import { add } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim, type V3 } from '../sdf';
-import type { CharacterSpec, GarmentSpec } from '../spec';
+import type { GarmentSpec } from '../spec';
+import type { DressedSpec } from '../dressed';
 import { ARM_DROP, along, ball, bipedBones, bowTie, grow, mirror, sleeves, talons, trouserLegs, type Build, type LimbLook, type Part } from './build';
 
 /** The Owl: "the critic". Round and short, wings for arms. Tweed jacket, mustard bow tie, monocle. */
@@ -89,7 +90,7 @@ function dress(rig: Rig, mats: Materials): void {
   talons(rig, B, LOOK.footLen + 0.01, 0x2a251d);
 }
 
-export function owl(): CharacterSpec {
+export function owl(): DressedSpec {
   return {
     name: 'Owl',
     bones: bipedBones(B),

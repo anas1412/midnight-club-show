@@ -4,7 +4,8 @@ import type { Materials } from '../../render/materials/library';
 import { perch, pressed, seat, type Brow } from './hats';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim, type V3 } from '../sdf';
-import type { CharacterSpec, GarmentSpec } from '../spec';
+import type { GarmentSpec } from '../spec';
+import type { DressedSpec } from '../dressed';
 import { along, ball, bipedBones, mirror, type Build } from './build';
 
 /** The Rat: "the bookie". Small and quick. Flat cap, waistcoat, rolled shirt sleeves. */
@@ -105,7 +106,7 @@ function dress(rig: Rig, mats: Materials, fit: Brow): void {
 
 }
 
-export function rat(): CharacterSpec {
+export function rat(): DressedSpec {
   const prims = body(), fit = perch(prims, 0, 0.04, 0.076);
   return {
     name: 'Rat',

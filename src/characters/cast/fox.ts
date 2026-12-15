@@ -4,7 +4,8 @@ import type { Materials } from '../../render/materials/library';
 import { perch, pressed, seat, type Brow } from './hats';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim, type V3 } from '../sdf';
-import type { BoneSpec, CharacterSpec, GarmentSpec } from '../spec';
+import type { BoneSpec, GarmentSpec } from '../spec';
+import type { DressedSpec } from '../dressed';
 import { along, mirror } from './build';
 
 /** The Fox: "the dapper gent". Lean, with a huge tail. Pinstripe suit, bow tie, straw boater. */
@@ -142,7 +143,7 @@ function dress(rig: Rig, mats: Materials, fit: Brow): void {
   chest.add(tie);
 }
 
-export function fox(): CharacterSpec {
+export function fox(): DressedSpec {
   const prims = body(), fit = perch(prims, 0, 0.035, 0.078);
   return {
     name: 'Fox',

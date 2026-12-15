@@ -1,7 +1,7 @@
 // A brass floor lamp with a fringed fabric shade, round its pool of light (src/world/props/lamp.ts).
-import { Animation, type SpotLight, type ShadowGenerator } from '@babylonjs/core';
+import { Animation, SpotLight, Vector3, type ShadowGenerator } from '@babylonjs/core';
 import { lin, pbr } from '../render/materials';
-import { AMBER } from './lights';
+import { AMBER, type HouseLights } from './lights';
 import { PALETTE, type Kit, type Prop } from './kit';
 
 export interface LampProp extends Prop {
@@ -15,9 +15,25 @@ export interface LampProp extends Prop {
   setShadowSize(pixels: number): void;
 }
 
-export function lamp(k: Kit, pool: SpotLight, shadow: ShadowGenerator): LampProp {
+/**
+ * How bright the lamp's bulb is at full, candela: a 60 W bulb, about 700 lm all round, 56 cd. Its
+ * shade lets it out through its open ends only: the bottom, wide, onto the floor (the pool, which
+ * casts the shadows: lights.ts), and the top, narrower, onto the ceiling.
+ */
+const BULB = 56, DOWN = 0.55, UP = 0.3;
+
+export function lamp(k: Kit, lights: HouseLights, which: number): LampProp {
   const { s, mats, scene } = k;
+  const pool = lights.lamps[which], shadow: ShadowGenerator = lights.shadows[which];
   const g = s.group(null, {}, 'lamp');
+  // Out of the shade's top: its upper rim, 0.17 m out and 0.23 m above the bulb, opens it to about 75
+  // degrees. A ring of light on the ceiling, which casts no shadow (the room's clustered bulbs).
+  const ceiling = new SpotLight(`${pool.name}Up`, new Vector3(0, 1.5, 0), new Vector3(0, 1, 0), 1.3, 2, scene);
+  ceiling.parent = g;
+  ceiling.diffuse = lin(AMBER);
+  ceiling.specular = lin(AMBER);
+  ceiling.intensity = 0;
+  lights.clusters.cinema.addLight(ceiling);
   // Dull, aged brass. Polished brass threw the lamp's own light straight back off the foot as a white spot.
   const stand = pbr(scene, 'lampStand', { color: lin(0xb08a3c), metalness: 1, roughness: 0.62 });
   s.add(g, s.turned([[0, 0], [0.17, 0], [0.18, 0.02], [0.12, 0.04], [0.035, 0.07], [0.02, 0.1], [0.03, 0.14], [0.016, 0.18],
@@ -52,7 +68,8 @@ export function lamp(k: Kit, pool: SpotLight, shadow: ShadowGenerator): LampProp
       // A material or light change is a new snapshot recording (Kit.changed()): only when the level moves.
       if (v === level) return;
       level = v;
-      pool.intensity = 30 * v;
+      pool.intensity = BULB * DOWN * v;
+      ceiling.intensity = BULB * UP * v;
       // Kept under the level where the shade blooms to white: a dim bulb behind cloth.
       shadeMat.emissiveColor = lin(AMBER).scale(0.1 + 0.5 * v);
       lining.albedoColor = lin(0xf2c98a).scale(0.12 + 0.62 * v);

@@ -5,8 +5,8 @@ import type { Materials } from '../render/materials/library';
 import { mergeStatic } from '../render/merge';
 import { shower } from '../render/shown';
 import type { Quality } from '../render/quality';
-import { boxAt, overlaps, type Bounds, type Box } from './colliders';
-import { FIXTURES, LAYOUT, UP, WALL, WELL } from './layout';
+import { boxAt, overlaps, type Box } from './colliders';
+import { FIXTURES, LAYOUT, ROOM, UP, WALL, WELL } from './layout';
 import { wallPieces } from './exterior';
 import { PALETTE, type Prop } from './prop';
 import { bookshelf } from './props/bookshelf';
@@ -18,8 +18,7 @@ import { gramophone, type GramophoneProp } from './props/gramophone';
 import { lamp, type LampProp } from './props/lamp';
 import { tv, type TvProp } from './props/tv';
 
-/** The cinema, upstairs. */
-export const ROOM: Bounds = { halfWidth: 4.5, halfDepth: 4, height: 3.1, floor: UP };
+export { ROOM } from './layout';
 
 export interface Room {
   group: Group;

@@ -9,7 +9,7 @@ import { buildFace } from './face';
 import { furMeshes, type Coat } from './fur';
 import { mergeRigid } from './merge';
 import { Rig } from './rig';
-import type { CharacterSpec } from './spec';
+import type { DressedSpec } from './dressed';
 import { VIEW } from '../player/tuning';
 
 /** One button: a small disc with a rounded edge, lying flat along +Y until it is turned to face out. */
@@ -44,7 +44,7 @@ export class Character {
   private flex: { value: number[] };
 
   /** `built` is the body and clothes already meshed elsewhere (the loading worker); without it they are meshed here. */
-  constructor(private spec: CharacterSpec, mats: Materials, quality: Quality, built?: BuiltCharacter) {
+  constructor(private spec: DressedSpec, mats: Materials, quality: Quality, built?: BuiltCharacter) {
     const start = performance.now();
     this.name = spec.name;
     this.rig = new Rig(spec.bones);

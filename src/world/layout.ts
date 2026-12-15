@@ -49,6 +49,9 @@ export const SPAWN = { x: 0, z: 2.7, yaw: Math.PI };
  * The entrance hall, on the ground floor behind the front door: its floor plan, from the front
  * wall (with the door, on x = 0) back into the house. The cinema is over it.
  */
+/** The cinema, upstairs: its walls' inner faces and ceiling, on its floor at UP. */
+export const ROOM = { halfWidth: 4.5, halfDepth: 4, height: 3.1, floor: UP };
+
 export const HALL = { x0: -2.6, x1: 4.5, z0: -1.6, z1: 4.0, height: 3.1 };
 
 /**

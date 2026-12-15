@@ -6,7 +6,7 @@
 // worked out from this frame's motion. The blink is a fixed clip, so it is a Babylon AnimationGroup
 // (face.ts); this only decides when it plays, on the game's own uneven schedule.
 import { Clamp, Lerp, Quaternion, Vector3 } from '@babylonjs/core';
-import type { Motion } from '../../src/characters/animator';
+import type { Motion } from '../../src/characters/motion';
 import { Spring } from '../../src/characters/springs';
 import type { Anatomy } from './anatomy';
 import type { Face } from './face';

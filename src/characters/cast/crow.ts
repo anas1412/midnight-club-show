@@ -3,7 +3,8 @@ import { add } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim, type V3 } from '../sdf';
-import type { CharacterSpec, GarmentSpec } from '../spec';
+import type { GarmentSpec } from '../spec';
+import type { DressedSpec } from '../dressed';
 import { brow, dome, oval, pressed, seat, type Brow } from './hats';
 import { ARM_DROP, along, ball, bipedBones, mirror, talons, type Build } from './build';
 
@@ -101,7 +102,7 @@ function dress(rig: Rig, mats: Materials, fit: Brow): void {
   talons(rig, B, 0.14, 0x1c1b18);
 }
 
-export function crow(): CharacterSpec {
+export function crow(): DressedSpec {
   const prims = body(), fit = brow(prims, BAND);
   return {
     name: 'Crow',

@@ -3,7 +3,8 @@ import { add } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim } from '../sdf';
-import type { CharacterSpec, GarmentSpec } from '../spec';
+import type { GarmentSpec } from '../spec';
+import type { DressedSpec } from '../dressed';
 import { ball, bipedBones, bowTie, fingers, grow, limbs, nose, sleeves, trouserLegs, whiskers, type Build, type LimbLook, type Part } from './build';
 
 /** The Rabbit: "the projectionist". Slim, all ears. Round spectacles, sweater vest, bow tie. */
@@ -85,7 +86,7 @@ function dress(rig: Rig, mats: Materials): void {
   fingers(rig, B, LOOK.handR, PAD);
 }
 
-export function rabbit(): CharacterSpec {
+export function rabbit(): DressedSpec {
   return {
     name: 'Rabbit',
     bones: bipedBones(B),

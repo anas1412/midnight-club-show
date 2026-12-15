@@ -4,7 +4,8 @@ import type { Materials } from '../../render/materials/library';
 import { perch, pressed, seat, type Brow } from './hats';
 import type { Rig } from '../rig';
 import { capsule, ellipsoid, type Prim, type V3 } from '../sdf';
-import type { CharacterSpec, GarmentSpec } from '../spec';
+import type { GarmentSpec } from '../spec';
+import type { DressedSpec } from '../dressed';
 import { bipedBones, fingers, grow, limbs, nose, sleeves, trouserLegs, whiskers, type Build, type LimbLook, type Part } from './build';
 
 /** The Cat: "the chanteuse". Slim, with a long tail. Beret, plum roll-neck, wide cream trousers. */
@@ -79,7 +80,7 @@ function dress(rig: Rig, mats: Materials, fit: Brow): void {
   fingers(rig, B, LOOK.handR, 0xd8d2c8);
 }
 
-export function cat(): CharacterSpec {
+export function cat(): DressedSpec {
   const prims = body(), fit = perch(prims, -0.03, 0.02, 0.078);
   return {
     name: 'Cat',
