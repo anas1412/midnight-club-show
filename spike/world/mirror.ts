@@ -1,0 +1,103 @@
+// A pier glass: a tall arched dressing mirror on a panelled plinth (src/world/props/mirror.ts).
+// Origin on the floor at the wall face; faces +Z into the room.
+//
+// The glass is a Babylon MirrorTexture on a PBR material: the scene drawn again, reflected in the
+// glass's plane. three's Reflector redrew it on request when the glass was in view; Babylon draws
+// a material's render targets only while a mesh using it is in view (it is a render target of the
+// active meshes), which is the same saving. Old silvering: three's Reflector tinted the reflection
+// with 0x8f8a80 by an overlay blend, which for the room's darks is the reflection times twice the
+// tint; here the mirror is a perfect metal with that colour and no lighting of its own.
+import { MirrorTexture, Plane, Vector2, Vector3, type AbstractMesh, type Mesh, type TransformNode } from '@babylonjs/core';
+import { data } from '../render/geometry';
+import { lin, pbr } from '../render/materials';
+import { PALETTE, type Kit } from './kit';
+
+export interface MirrorProp {
+  object: TransformNode;
+  /** The glass, kept out of the merge: it carries the reflection. */
+  glass: Mesh;
+  /** The reflection. It draws every mesh of the scene but the glass itself (renderListPredicate), guests included. */
+  reflection: MirrorTexture;
+  /** Sets the height of the reflected picture, in pixels. */
+  setPixels(pixels: number): void;
+  /** Sets the reflection's plane from where the glass now is: call once the glass is placed (buildHouse does). */
+  place(): void;
+}
+
+export function pierGlass(k: Kit, pixels: number): MirrorProp {
+  const { s, mats, scene } = k;
+  const g = s.group(null, {}, 'pierGlass');
+  const walnut = mats.wood(PALETTE.walnut), mahogany = mats.wood(PALETTE.mahogany, 0.8);
+  // The glass: 0.56 wide, straight sides from `foot` to `spring`, then a round arch.
+  const R = 0.28, foot = 0.47, spring = 1.66;
+
+  // Plinth, panelled like the wall below the rail.
+  s.add(g, s.rbox(0.9, 0.32, 0.17, 0.012), walnut, { y: 0.16, z: 0.085 });
+  s.add(g, s.rbox(0.95, 0.07, 0.19, 0.014), mahogany, { y: 0.035, z: 0.095 });
+  s.add(g, s.rbox(0.62, 0.16, 0.014, 0.008), mahogany, { y: 0.185, z: 0.173, cast: false });
+  s.add(g, s.rbox(0.5, 0.09, 0.012, 0.006), walnut, { y: 0.185, z: 0.182, cast: false });
+  s.add(g, s.rbox(0.98, 0.045, 0.21, 0.014), mahogany, { y: 0.34, z: 0.105 });
+
+  // Back board, standing proud of the wall's own panelling and rail.
+  s.add(g, s.rbox(0.84, 1.74, 0.05, 0.012), walnut, { y: 1.23, z: 0.085 });
+  // The frame round the glass: two stiles, a bottom rail and a moulded arch.
+  for (const side of [-1, 1]) s.add(g, s.rbox(0.09, spring - foot + 0.09, 0.05, 0.012), mahogany, { x: side * (R + 0.045), y: (spring + foot - 0.09) / 2, z: 0.135 });
+  s.add(g, s.rbox(R * 2, 0.09, 0.05, 0.012), mahogany, { y: foot - 0.045, z: 0.135 });
+  s.add(g, s.archRing(R, 0.09, 0.034, 0.008, 28), mahogany, { y: spring, z: 0.118 });
+  // A gilt bead where the wood meets the glass.
+  s.add(g, s.torus(R, 0.009, 8, 32, Math.PI), mats.brass, { y: spring, z: 0.166, cast: false });
+  for (const side of [-1, 1]) s.add(g, s.cylinder(0.009, 0.009, spring - foot, 8), mats.brass, { x: side * R, y: (spring + foot) / 2, z: 0.166, cast: false });
+  s.add(g, s.cylinder(0.009, 0.009, R * 2, 8), mats.brass, { y: foot, z: 0.166, rz: Math.PI / 2, cast: false });
+  // Keystone, and a brass rosette in each corner above the arch.
+  s.add(g, s.rbox(0.09, 0.14, 0.07, 0.014), mahogany, { y: spring + R + 0.06, z: 0.14 });
+  const rosette = s.turned([[0, 0], [0.036, 0], [0.04, 0.006], [0.026, 0.012], [0.02, 0.02], [0.008, 0.026], [0, 0.026]], 16);
+  for (const side of [-1, 1]) s.add(g, rosette, mats.brass, { x: side * 0.335, y: spring + R + 0.045, z: 0.11, rx: Math.PI / 2, cast: false });
+
+  // Head: the same two stacked mouldings as the door's, and an urn on top.
+  s.add(g, s.rbox(0.94, 0.075, 0.13, 0.015), walnut, { y: 2.135, z: 0.085 });
+  s.add(g, s.rbox(1.04, 0.04, 0.17, 0.012), mahogany, { y: 2.19, z: 0.095 });
+  s.add(g, s.turned([[0, 0], [0.05, 0], [0.036, 0.018], [0.018, 0.034], [0.052, 0.075], [0.044, 0.108], [0.014, 0.126], [0.02, 0.14], [0, 0.168]], 18), mats.brass, { y: 2.21, z: 0.095 });
+
+  // A candle arm on each stile.
+  const pan = s.turned([[0, 0], [0.012, 0], [0.034, 0.012], [0.036, 0.018], [0.014, 0.018], [0.014, 0.03], [0, 0.03]], 14);
+  for (const side of [-1, 1]) {
+    const x = side * (R + 0.045);
+    s.add(g, s.rbox(0.05, 0.15, 0.012, 0.005), mats.brass, { x, y: 1.22, z: 0.164, cast: false });
+    s.add(g, s.torus(0.05, 0.007, 8, 14, Math.PI / 2), mats.brass, { x, y: 1.235, z: 0.17, ry: -Math.PI / 2, rz: -Math.PI / 2, cast: false });
+    s.add(g, pan, mats.brass, { x, y: 1.185, z: 0.22, cast: false });
+    s.add(g, s.cylinder(0.0095, 0.0105, 0.1, 10), mats.paper, { x, y: 1.265, z: 0.22, cast: false });
+    s.add(g, s.cylinder(0.0015, 0.0015, 0.012, 5), mats.iron, { x, y: 1.32, z: 0.22, cast: false });
+  }
+
+  // The glass: straight sides from the foot to the spring, then the arch (28 steps, as src's ShapeGeometry).
+  const right: Vector2[] = [new Vector2(R, foot)];
+  for (let i = 0; i <= 14; i++) { const a = (i / 14) * (Math.PI / 2); right.push(new Vector2(Math.cos(a) * R, spring + Math.sin(a) * R)); }
+  right[right.length - 1].x = 0;
+  const height = spring + R - foot;
+  const widthFor = (tall: number): number => Math.round(tall * (R * 2) / height);
+  const reflection = new MirrorTexture('pierGlass', { width: widthFor(pixels), height: pixels }, scene, false);
+  const silver = pbr(scene, 'pierGlass', { color: lin(0x8f8a80).scale(2), metalness: 1, roughness: 0 });
+  silver.reflectionTexture = reflection;
+  silver.disableLighting = true;
+  silver.environmentIntensity = 1;
+  const glass = s.add(g, s.pane(right), silver, { z: 0.121, cast: false });
+  data(glass).dynamic = true;
+  // three's Reflector drew the whole scene but itself. Babylon's default (no list) is the meshes the
+  // main camera sees, which misses what is behind it; a predicate is re-run at every render.
+  reflection.renderListPredicate = (m: AbstractMesh) => m !== glass;
+
+  return {
+    object: g,
+    glass,
+    reflection,
+    setPixels(tall) { reflection.resize({ width: widthFor(tall), height: tall }); },
+    place() {
+      const world = glass.computeWorldMatrix(true);
+      const normal = Vector3.TransformNormal(new Vector3(0, 0, 1), world).normalize();
+      // three's clipBias 0.003: the clipping plane a few millimetres behind the glass. Babylon keeps
+      // what lies on the plane's negative side, so its normal points into the wall.
+      const at = glass.getAbsolutePosition().subtract(normal.scale(0.003));
+      reflection.mirrorPlane = Plane.FromPositionAndNormal(at, normal.negate());
+    },
+  };
+}

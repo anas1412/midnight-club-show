@@ -18,6 +18,38 @@ What Babylon brings for these:
 - **Havok** comes with a character controller that has a real `maxStepHeight`, for stairs.
 - GUI, inspector, profiler and loaders all come from one team.
 
+## The rule: Babylon-native, everywhere it can be
+
+Anything Babylon.js does itself is done with Babylon, the way its docs and samples do it. No three.js code carried over and patched, no conversion layer at runtime, no hand-written copy of something Babylon already has. Our own code is left only for what Babylon has no feature for: the SDF character builder, the gait and IK maths, game rules and networking. Each of those exceptions is named below.
+
+| Area | Babylon feature | Replaces |
+|---|---|---|
+| Rendering | `WebGPUEngine` (WebGL2 `Engine` fallback), `SnapshotRenderingHelper` in fast mode | `three` `WebGLRenderer`, `render/renderer.ts` |
+| Maths | `Vector3`, `Quaternion`, `Matrix`, `Scalar` | three maths, and `core/math.ts` where Babylon has the same function |
+| Shapes | `MeshBuilder` (box, cylinder, lathe, sphere, tube, extrude, ribbon); `VertexData` only for the SDF meshes | `render/geometry.ts`, three geometries |
+| Static scene | `Mesh.MergeMeshes`, thin instances, `freezeWorldMatrix`, `material.freeze()` | `render/merge.ts`, `characters/merge.ts` |
+| Materials | `PBRMaterial`; `MaterialPluginBase` for fur and cloth | three materials, `onBeforeCompile` patches |
+| Procedural textures | `ProceduralTexture` with GLSL + WGSL fragment shaders, drawn once | `render/textures/*`, the texture worker |
+| Mirror | `MirrorTexture` | `Reflector` |
+| Screen, TV, share | `VideoTexture`, `DynamicTexture`, `ShaderMaterial` or `NodeMaterial` for the CRT | three `VideoTexture`, `ShaderMaterial` |
+| Lights and shadows | Babylon lights, `ShadowGenerator` | three lights |
+| Environment and post | `CubeTexture` probe or `.env`, ACES tone mapping, `DefaultRenderingPipeline`, `SSAO2RenderingPipeline` | `render/post.ts` (GTAO, bloom, grade) |
+| Skeletons | `Skeleton` with each `Bone` linked to a `TransformNode`; `AnimationGroup` for timed secondary motion (blinks, ear flicks) | three `Skeleton`, `Bone` |
+| Camera | `FollowCamera`, or a camera with custom `inputs` | `player/camera.ts` |
+| Physics | Havok, `PhysicsCharacterController`, static bodies | 2D collision boxes, scripted stair walk |
+| Input | `DeviceSourceManager`, `scene.onKeyboardObservable` and `onPointerObservable`, `engine.enterPointerlock()` | `core/input.ts`, DOM listeners in `main.ts` |
+| Picking | `scene.pick`, `Ray` | three `Raycaster` |
+| UI | Babylon GUI: a fullscreen `AdvancedDynamicTexture` for the HUD, pause screen, chat, people and menu; `AdvancedDynamicTexture.CreateForMesh` for the plates on props; `linkWithMesh` for markers over heads | the DOM `ui/` and its CSS |
+| Tweens | `Animation`, `AnimationGroup` | hand-written lerps for doors and lamps |
+| Profiling | `EngineInstrumentation`, `SceneInstrumentation`, the Inspector | `render/gpu-timer.ts` |
+
+Exceptions, with the reason for each:
+
+- **Character builder:** the SDF body, garment meshing and worker. Babylon has nothing like it. It outputs plain arrays that go straight into `VertexData`.
+- **Gait, leg IK and springs:** a procedural animator. Babylon has no gait solver. Written on Babylon maths, driving bone-linked nodes.
+- **YouTube player:** an `<iframe>` by YouTube's terms. It stays HTML, placed from Babylon's camera matrices.
+- **Networking and voice:** PeerJS and WebRTC. They are not rendering.
+
 ## Success criteria
 
 For the whole project, measured on the GTX 1650 in Brave:
@@ -35,8 +67,10 @@ For the whole project, measured on the GTX 1650 in Brave:
 
 Nothing else is rewritten until this passes.
 
-- **Build:** a bare Babylon page with the cinema's shell (walls, floor, rug, sofas, screen, lamps) and two guests (Fox and Rat). Use the WebGPU engine with snapshot rendering in fast mode, through `SnapshotRenderingHelper`, and Havok with one character controller and real stairs.
-- **The guests reuse the existing builder.** `characters/sdf.ts`, `mesher.ts` and `builder.worker.ts` don't import three.js. The worker's vertex and index arrays go into a Babylon `Mesh` and `Skeleton`.
+- **Build:** a Babylon page with the hall, the stairs and the cinema as they are in the game, the game's UI, and two guests (Fox and Rat), all built Babylon-native by the rule above. Use the WebGPU engine with snapshot rendering in fast mode, through `SnapshotRenderingHelper`, and Havok with one character controller and real stairs.
+- **The spike is laid out as phase 2 will be** (`spike/world/`, `spike/render/`, `spike/characters/`, `spike/ui/`), so its code becomes the port's starting point, not throwaway work.
+- **The guests reuse the SDF builder's meshing.** Its arrays go into Babylon `VertexData` and a `Skeleton`. Note: `body.ts`, `rig.ts`, `tailor.ts`, `transfer.ts` and the cast files do import three.js today, so only the SDF and mesher core is engine-free.
+- **No conversion layer.** An earlier spike build converted the three.js scene to Babylon at load and ran three's animator every frame. That's not a fair measure of Babylon, and it's replaced.
 - **Measure, in the same spot as today's build:**
   - frame time, CPU time per frame and draw calls
   - the stairs walked up and down by the controller, for jumps
@@ -83,11 +117,12 @@ src/
   player/     local and remote players, camera, seats, walks (doorway, stairs, leave)
   show/       screen, projector, TV, YouTube tube, screen share
   net/        session, protocol, voice, relay  (kept)
-  ui/         HUD, plates, chat, people, talkers, icons  (kept, DOM)
+  ui/         HUD, pause, plates, chat, people, menu, talkers  (Babylon GUI)
 ```
 
 - **Rule:** no file over 400 lines, and the frame loop only calls `update(dt)` on each system.
-- **The 39 files with no three.js import move over as they are:** net, input, settings, keyboard layout, the SDF builder and worker, procedural textures, layout, collider math, seats, channels, share, chat, people, icons and menu.
+- **Kept as they are:** net, settings, store, state, keyboard layout, key bindings, the SDF builder and mesher, layout, seats, channels and icons (as data for the GUI).
+- **Not kept, even though they don't import three.js:** input, procedural textures, chat, people and menu. Babylon has native features for each (table above), so they're rewritten on those.
 
 ## Phase 3: the port (four agents in parallel, after phase 2)
 
@@ -95,37 +130,51 @@ Each workstream runs in its own git worktree and branch, owns its folders, and i
 
 ### 3a. World and rendering: `engine/`, `world/`
 
-- **The buildings:** street, house front, hall, stairs and cinema, built from the same dimensions in `layout.ts`. Use Babylon PBR materials with the existing procedural textures; they're plain pixel arrays.
+- **The buildings:** street, house front, hall, stairs and cinema, built from the same dimensions in `layout.ts` with `MeshBuilder` shapes and Babylon PBR materials.
+- **Textures:** the procedural textures (planks, damask, pile, woven, rug, runner, brick) as `ProceduralTexture` shaders drawn once on the GPU. This replaces the texture worker.
 - **Lights and shadows:** at most one shadow-casting light per floor.
 - **Per-floor drawing:** only the floor you're on is drawn. The other floor and the street go to a disabled node, which fixes the hall's frame rate.
 - **Fewer draw calls:** instances for repeated parts (balusters, books, chair legs, lamp parts). Merge static meshes per floor.
-- **Mirror:** a mirror texture at half resolution, refreshed every second frame, and only while it's in view.
+- **Mirror:** a `MirrorTexture` at half resolution, refreshed every second frame, and only while it's in view.
 - **Snapshot rendering:** on for each floor's static scene, refreshed when a floor changes.
 
 ### 3b. Physics and movement: `physics/`, `player/`
 
-- **Floors and stairs:** Havok static bodies for floors, walls and stairs, with real step geometry.
+- **Floors and stairs:** Havok static bodies for floors and walls. Stairs collide as one smooth ramp slab per flight under the visible steps. Measured in the spike: `maxStepHeight` stops at walking speed (the controller's keep-distance pushes back off the riser), and where it does climb it snaps 0.12 m or more per step.
 - **Props:** each prop's collider comes from its own geometry. Boxes and capsules built from the prop's parts, never the room's square around them.
-- **Guests:** each guest gets a character controller. It's a capsule sized from the built body, with `maxStepHeight` set to one stair riser. Tails and snouts are separate small shapes that push the guest, as today.
+- **Guests:** each guest gets a character controller. It's a capsule sized from the built body, walking the stair ramps. Tails and snouts are separate small shapes that push the guest, as today.
 - **Removed:** `crossStairs`, `stairHeight`, `tailLiftAt`, `tailBoxes`, the `OPEN` gaps, the scripted stair walk (`climb`) and the turned-box code. Leaving the house still uses the scripted walk out of the front door.
+- **Input:** keys, mouse look and pointer lock through `DeviceSourceManager` and the scene's keyboard and pointer observables.
 - **Known risk:** forum reports say the controller loses ground contact for a frame on the way down stairs. Smooth the "on ground" state over 3 frames before using it for animation.
 
 ### 3c. Characters: `characters/`
 
-- **Skinned meshes:** the SDF builder's output becomes Babylon skinned meshes with the same rig, animator, springs and IK.
+- **Skinned meshes:** the SDF builder's output goes into Babylon `VertexData`, skinned to a Babylon `Skeleton` whose bones are linked to `TransformNode`s. The animator, springs and IK are rewritten on Babylon maths and drive those nodes. Blinks and ear flicks use `AnimationGroup`s. Eyes, lids, buttons, hats and whiskers are `MeshBuilder` shapes.
 - **Fur shells, clothes creases and the face:** ported from three.js shader patches to Babylon material plugins. These are the only custom shaders on the characters.
-- **Done when:** every guest matches its three.js screenshot from 1a within tolerance: standing, walking and seated.
+- **A wardrobe, not outfits fixed to a species.** Today each cast file builds its own `garments()` and a `dress()` that mixes body parts (nose, whiskers, fingers, talons) with things worn (hat, bow tie). Any guest must be able to wear any clothes and accessories, so they are split:
+  - **Body** (species): bones, SDF body, fur, eyes, nose, whiskers, fingers. It also publishes its fitting measurements: the `Build` it was made from, the brow a hat sits on (`hats.ts`), the neck point for a tie.
+  - **Garments:** a catalogue of functions from a body's `Build` to a `GarmentSpec`. The pieces are already written that way (`sleeves(build, …)`, `trouserLegs(build, …)`). The worker tailors the chosen garments onto the chosen body, skinned to that body's skeleton, as separate meshes.
+  - **Accessories:** a catalogue of rigid items, each fitted from the body's measurements and attached at a named socket (`head`, `neck`, `chest`). In Babylon each is its own mesh parented to the socket bone's linked `TransformNode`, so it can be put on and taken off without rebuilding the guest.
+  - **Outfit:** a list of garment and accessory ids saved per player and sent over the network, not part of `CharacterSpec`. The fur mask under a hat comes from the hat, not the species.
+- **Done when:** every guest matches its three.js screenshot from 1a within tolerance: standing, walking and seated; and any guest can put on any other guest's outfit.
 
 ### 3d. Show and post: `show/`, `engine/post`
 
 - **Screen and projector:** the cinema screen, the projector beam and screen share, using Babylon video textures.
 - **TV:** the CRT shader and its channel change, as a node material or a shader material.
-- **YouTube tube:** the CSS-placed iframe stays HTML and is placed from Babylon's camera matrices.
+- **YouTube tube:** the CSS-placed iframe stays HTML (YouTube allows only its own player) and is placed from Babylon's camera matrices.
+
+### 3e. UI: `ui/` (fifth agent, alongside 3a–3d)
+
+- **Everything in Babylon GUI:** the HUD and key hints, the pause screen with its sound and picture panel, chat, people, the menu, and the talking markers over heads (`linkWithMesh`).
+- **Plates on props:** `AdvancedDynamicTexture.CreateForMesh` on each plate, with GUI pointer events in place of the raycaster.
+- **Look:** same fonts, colours and layout as today's CSS, with the webfonts loaded through `FontFace` before the GUI draws.
+- **Done when:** the 1a screenshot tests of the pause screen and HUD match, and the two-browser test's chat and host hand-over pass through the GUI.
 - **Post effects:** bloom, grade and output in Babylon's default rendering pipeline, matched to the current look. Occlusion moves to Babylon's SSAO2, or is dropped if it costs more than 1 ms on the GTX 1650; today it costs 4.5 ms.
 
 ## Phase 4: join, measure, tune (one agent)
 
-- **Merge** 3a–3d in that order, running the full phase 1 test suite after each merge.
+- **Merge** 3a–3e in that order, running the full phase 1 test suite after each merge.
 - **Measure the success criteria table** on the GTX 1650 in Brave and write the numbers into this file.
 - **Tune** until every target is met. Each fix is its own commit with its measurement.
 
@@ -141,11 +190,12 @@ Each workstream runs in its own git worktree and branch, owns its folders, and i
 |---|---|---|
 | Day 1–2 | 3 | Phase 0 spike · 1a tests · 1b networking |
 | After the spike passes | 1 | Phase 2 structure (1a and 1b keep going) |
-| After phase 2 | 4 | 3a · 3b · 3c · 3d |
+| After phase 2 | 5 | 3a · 3b · 3c · 3d · 3e |
 | After the port | 1 | Phase 4, then phase 5 |
 
 ## Rules for every agent
 
+- **Babylon-native:** follow the rule and table at the top. Code that duplicates a Babylon feature isn't done, even if it works.
 - **One worktree and one branch per workstream** (`port/world`, `port/physics`, …). Touch only your own folders.
 - **Done** means the phase 1 tests pass, not "it compiles". Report measured numbers, never guesses.
 - **Commits:** no Claude attribution in commits. Never commit `.claude/` or `.env.local`.
@@ -156,7 +206,7 @@ Each workstream runs in its own git worktree and branch, owns its folders, and i
 
 - **Brave and WebGPU:** whether Brave on Windows has WebGPU on by default. Phase 0 checks it in `brave://gpu`.
 - **Snapshot mode and video:** fast snapshot mode has had bugs with video textures and instanced-mesh visibility. Forum reports say they're fixed in recent versions, but the spike must confirm it with the cinema screen playing.
-- **Babylon's latest version:** 9.29.0 (October 2026) is the newest release found. A later one may exist; pin whatever is current when phase 0 starts.
+- **Babylon's version:** settled. Phase 0 pinned `@babylonjs/core` 9.40.0 and `@babylonjs/havok` 1.3.14 in `package.json`. `@babylonjs/gui` must be pinned to the same version as core.
 
 ## Sources
 
