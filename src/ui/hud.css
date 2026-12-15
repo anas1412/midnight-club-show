@@ -7,7 +7,7 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 .tube iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; }
 .hud { position: fixed; inset: 0; z-index: 3; pointer-events: none; color: var(--paper); font-family: Georgia, 'Times New Roman', serif; user-select: none; }
 .icon { display: inline-flex; width: 1.25em; height: 1.25em; }
-.icon svg { width: 100%; height: 100%; fill: currentColor; }
+.icon svg { width: 100%; height: 100%; }
 
 
 /* The pause screen, laid out as a page: heading, actions, then two cards side by side that
@@ -118,14 +118,16 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 .talkers { display: grid; gap: .3em; justify-items: start; }
 .talker { display: none; align-items: center; gap: .5em; padding: .2em .8em .2em .55em; border-radius: 2em; background: #120d0acc; border: 1px solid #c9a24b66; font: 700 .82em Georgia, serif; letter-spacing: .14em; text-transform: uppercase; color: var(--paper); }
 .talker.on { display: flex; }
-.talker .icon, .talk-mark .icon { color: var(--amber); }
+.talker .icon { color: var(--amber); }
 .talker .icon svg { width: 1.1em; height: 1.1em; display: block; }
 .hud[data-state='title'] .talkers, .hud[data-state='theatre'] .talkers { display: none; }
-/* Over a talker's head: a microphone in a brass ring, following them. */
-.talk-mark { position: absolute; left: 0; top: 0; width: 1.9em; height: 1.9em; display: grid; place-items: center; border-radius: 50%; background: #120d0add; border: 2px solid var(--brass); font-size: clamp(13px, 1.1vw, 18px); opacity: 0; transition: opacity .2s; filter: drop-shadow(0 2px 6px #000c); }
-.talk-mark.on { opacity: 1; animation: talk 0.9s ease-in-out infinite; }
-.talk-mark .icon svg { width: 1.05em; height: 1.05em; display: block; }
-@keyframes talk { 50% { box-shadow: 0 0 0 .3em #c9a24b44; } }
+/* Over a talker's head: a speaker in a warm, breathing aura, following them. */
+.talk-mark { position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 1em; height: 1em; font-size: clamp(18px, 1.5vw, 26px); opacity: 0; transition: opacity .2s; }
+.talk-mark::before { content: ''; position: absolute; inset: -.6em; border-radius: 50%; background: radial-gradient(circle, #ffc96a99 0%, #e0a03d55 35%, #c9a24b00 70%); animation: aura 1.1s ease-in-out infinite; }
+.talk-mark.on { opacity: 1; }
+.talk-mark .icon { position: relative; color: #ffe3a8; filter: drop-shadow(0 0 3px #ffb84d) drop-shadow(0 1px 2px #000a); }
+.talk-mark .icon svg { width: 1em; height: 1em; display: block; }
+@keyframes aura { 0%, 100% { transform: scale(.8); opacity: .65; } 50% { transform: scale(1.15); opacity: 1; } }
 .hud[data-state='title'] .talk-mark, .hud[data-state='theatre'] .talk-mark, .hud[data-state='paused'] .talk-mark, .hud.watching .talk-mark { display: none; }
 .hud.online[data-state='room'] .chat, .hud.online[data-state='paused'] .chat { opacity: 1; }
 .hud.watching .chat:not(.typing) { opacity: 0; }

@@ -15,7 +15,7 @@ interface Mark { el: HTMLElement; row: HTMLElement; until: number }
 const at = new Vector3();
 
 /**
- * Who is talking: listed bottom left, above the chat, and marked with a microphone over each
+ * Who is talking: listed bottom left, above the chat, and marked with a speaker over each
  * talker's head, wherever they are in view.
  */
 export class Talkers {
@@ -46,28 +46,28 @@ export class Talkers {
   private make(v: Voiced): Mark {
     const row = document.createElement('div');
     row.className = 'talker';
-    row.append(icon('mic'), document.createElement('span'));
+    row.append(icon('sound'), document.createElement('span'));
     // Kept in seat order, so the list does not reshuffle as people take turns.
     const after = [...this.marks.entries()].filter(([j]) => j > v.i).sort(([a], [b]) => a - b)[0];
     this.list.insertBefore(row, after ? after[1].row : null);
     const el = document.createElement('div');
     el.className = 'talk-mark';
-    el.append(icon('mic'));
+    el.append(icon('sound'));
     this.overlay.appendChild(el);
     const m: Mark = { el, row, until: 0 };
     this.marks.set(v.i, m);
     return m;
   }
 
-  /** The mark sits a hand above the top of the head, hat and horns included, and follows it. */
+  /** The mark sits on the top of the head, hat, ears and horns included, and follows it. */
   private place(m: Mark, v: Voiced, talking: boolean, camera: Camera): void {
     const c = v.character;
     if (!talking || !c || !v.visible) { m.el.classList.remove('on'); return; }
     c.rig.bone('head').getWorldPosition(at);
-    at.y += c.crown + 0.12;
+    at.y += c.crown;
     at.project(camera);
     if (at.z > 1 || Math.abs(at.x) > 1.2 || Math.abs(at.y) > 1.2) { m.el.classList.remove('on'); return; }
-    m.el.style.transform = `translate(${((at.x + 1) / 2) * innerWidth}px, ${((1 - at.y) / 2) * innerHeight}px) translate(-50%, -100%)`;
+    m.el.style.transform = `translate(${((at.x + 1) / 2) * innerWidth}px, ${((1 - at.y) / 2) * innerHeight}px) translate(-50%, -80%)`;
     m.el.classList.add('on');
   }
 }

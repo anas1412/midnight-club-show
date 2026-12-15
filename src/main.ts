@@ -1240,7 +1240,7 @@ const frame = (dt: number, time: number): void => {
   else if (idle && atTv()) hud.setPrompt('Change channel', seatAt.set(tvAt.x + Math.cos(tvAt.yaw) * 0.4 + Math.sin(tvAt.yaw) * 0.25, UP + 0.8, tvAt.z - Math.sin(tvAt.yaw) * 0.4 + Math.cos(tvAt.yaw) * 0.25), camera);
   else if (seat) hud.setPrompt('Sit', seatAt.set(seat.x, UP + seat.y + 0.55, seat.z), camera);
   else hud.setPrompt(null, null, camera);
-  // Who is talking, paused or not: listed bottom left, and a microphone over each talker's head.
+  // Who is talking, paused or not: listed bottom left, and a speaker over each talker's head.
   camera.updateMatrixWorld();
   talkers.update(session.online ? players.filter((p) => p === player || p.present).map((p) => (p === player
     ? { i: players.indexOf(p), name: `${p.character.name} (you)`, level: voice.myLevel(), character: null, visible: false }
