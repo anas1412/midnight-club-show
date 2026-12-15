@@ -1,14 +1,15 @@
 // Phase 0 spike (docs/BABYLON_PLAN.md): the cinema on Babylon.js, WebGPU with fast snapshot
 // rendering, Havok with a character controller on real stairs. Separate from the game.
-// URL options: ?engine=webgl (force WebGL2)  ?snapshot=0  ?shadows=0  ?pad=N (extra draws, to match
-// the three.js build's draw count)  ?cell=0.02 (body detail; 0.02 is High)  ?walker=rat
+// URL options: ?engine=webgl (force WebGL2)  ?snapshot=standard|fast|0  ?asyncPipelines=0  ?shadows=0
+// ?pad=N (extra draws, to match the three.js build's draw count)  ?cell=0.02 (body detail; 0.02 is
+// High)  ?walker=rat  ?camera=follow  ?quality=low|medium|high  ?look=0  ?speed=N
 import './measure.js';
 import HavokPhysics from '@babylonjs/havok';
 import havokWasm from '@babylonjs/havok/lib/esm/HavokPhysics.wasm?url';
 import {
   KeyboardEventTypes, Constants,
   CharacterSupportedState, Color4, Engine, FollowCamera, FreeCamera, MeshBuilder, HavokPlugin, PBRMaterial, PhysicsCharacterController, Quaternion, Scene,
-  PhysicsRaycastResult, SnapshotRenderingHelper, Tools, Vector3, WebGPUEngine, type AbstractMesh, type FollowCameraMouseWheelInput, type FollowCameraPointersInput,
+  PhysicsRaycastResult, SnapshotRenderingHelper, WebGPUCacheRenderPipeline, Tools, Vector3, WebGPUEngine, type AbstractMesh, type FollowCameraMouseWheelInput, type FollowCameraPointersInput,
 } from '@babylonjs/core';
 import { buildColliders } from './colliders';
 import { buildGuest, idle, SPECIES, Workshop, type Guest } from './characters';
@@ -47,6 +48,11 @@ let engine: Engine | WebGPUEngine;
 if (!wantWebGL && hasGpu && (await WebGPUEngine.IsSupportedAsync)) {
   const gpuEngine = new WebGPUEngine(canvas, { antialias: true, powerPreference: 'high-performance', adaptToDeviceRatio: true, ...LOCKSTEP });
   await gpuEngine.initAsync();
+  // Compiling a render pipeline is what holds the first frames back (measured, Phase 0: 68 pipelines,
+  // 7.7 s of shader compiling on one thread of the GPU process). With asynchronous creation a mesh
+  // whose pipeline is not ready yet is left out of the frame while it compiles off that thread
+  // (Babylon 9.40); post-processes and procedural textures still compile in the frame.
+  gpuEngine.asynchronousPipelineCreation = params.get('asyncPipelines') !== '0';
   engine = gpuEngine;
 } else {
   engine = new Engine(canvas, true, { powerPreference: 'high-performance', adaptToDeviceRatio: true, ...LOCKSTEP });
@@ -385,7 +391,10 @@ scene.onBeforeRenderObservable.add(() => {
   if (snapshot && engine.snapshotRendering) snapshot.updateMesh([...moving, anchor]);
 });
 
-// The loop runs first: readiness (shaders, shadow maps) is reached by rendering.
+// The loop runs first: readiness (shaders, shadow maps) is reached by rendering, behind Babylon's
+// loading screen, which stays up until every pipeline has been compiled (see below).
+engine.loadingUIText = 'Opening the house';
+engine.displayLoadingUI();
 engine.runRenderLoop(() => scene.render());
 log('Render loop started; waiting for the scene to be ready');
 await scene.whenReadyAsync();
@@ -398,6 +407,17 @@ if (snapshot && snapshotWanted) {
   snapshot.enableSnapshotRendering('spike start');
   log('Snapshot rendering: on,', engine.snapshotRenderingMode === Constants.SNAPSHOTRENDERING_FAST ? 'FAST' : 'STANDARD', 'mode, via SnapshotRenderingHelper');
 } else log('Snapshot rendering: off', engine.isWebGPU ? '(asked off)' : '(WebGL: not available)');
+// The room is shown once nothing is left to compile: no pipeline pending for 30 frames in a row
+// (WebGPU; WebGL compiles its programs while the scene gets ready).
+await new Promise<void>((done) => {
+  let quiet = 0;
+  const watch = scene.onAfterRenderObservable.add(() => {
+    quiet = engine.isWebGPU && WebGPUCacheRenderPipeline.NumPendingPipelines > 0 ? 0 : quiet + 1;
+    if (quiet >= 30) { scene.onAfterRenderObservable.remove(watch); done(); }
+  });
+});
+engine.hideLoadingUI();
+log('Loading screen hidden: every pipeline compiled');
 
 addEventListener('resize', () => engine.resize());
 
