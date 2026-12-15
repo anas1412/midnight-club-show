@@ -59,7 +59,8 @@ canvas#game { display: block; width: 100vw; height: 100vh; outline: none; positi
 .prompt.on { opacity: 1; }
 .hud[data-state='paused'] .prompt { opacity: 0; }
 .prompt-text { letter-spacing: .14em; text-transform: uppercase; font-weight: 700; text-shadow: 0 0 10px #000; }
-.prompt .key { animation: nudge 1.4s ease-in-out infinite; }
+/* The key and its word bob together, as one prompt: the box itself is placed by a transform. */
+.prompt > * { animation: nudge 1.4s ease-in-out infinite; }
 @keyframes nudge { 50% { transform: translateY(-.14em); } }
 
 .readout { position: absolute; right: 12px; top: 10px; margin: 0; font: 12px/1.45 Consolas, monospace; color: #cfe8cf; background: #000a; padding: 6px 9px; display: none; }
