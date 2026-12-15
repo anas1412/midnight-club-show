@@ -10,6 +10,7 @@ import { furMeshes, type Coat } from './fur';
 import { mergeRigid } from './merge';
 import { Rig } from './rig';
 import type { CharacterSpec } from './spec';
+import { VIEW } from '../player/tuning';
 
 /** One button: a small disc with a rounded edge, lying flat along +Y until it is turned to face out. */
 const BUTTON = new CylinderGeometry(0.0105, 0.0125, 0.006, 16), UP = new Vector3(0, 1, 0);
@@ -140,6 +141,6 @@ export class Character {
    * breath or step of the puppet can move the camera.
    */
   anchor(out: Vector3): Vector3 {
-    return out.set(this.group.position.x, this.group.position.y + this.rig.rest('head').y + 0.17 + this.lift, this.group.position.z);
+    return out.set(this.group.position.x, this.group.position.y + this.rig.rest('head').y + VIEW.overHead + this.lift, this.group.position.z);
   }
 }

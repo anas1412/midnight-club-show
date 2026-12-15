@@ -6,8 +6,8 @@ import { angleDelta, clamp, damp, lerp } from '../core/math';
 import { pushApart, pushOut, type Bounds, type Box } from '../world/colliders';
 import type { FollowCamera } from './camera';
 import { nearestFreeSeat, standPoint, type Seat } from './seats';
+import { RUN, WALK } from './tuning';
 
-const WALK = 1.15, RUN = 2.1;
 /** How thick a tail's end or a snout is, as far as walls and furniture are concerned. */
 const TIP = 0.06;
 

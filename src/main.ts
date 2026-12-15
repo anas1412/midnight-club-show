@@ -5,11 +5,12 @@ import { Builder } from './core/builder';
 import { Engine } from './core/engine';
 import { toggleFullscreen } from './core/fullscreen';
 import { Input } from './core/input';
-import { detectLayout, type Layout } from './core/keyboard-layout';
+import { detectLayout, labelFor, type Layout } from './core/keyboard-layout';
 import { angleDelta, clamp, damp, lerp, smoothstep } from './core/math';
 import { loadSettings, saveSettings, type QualityLevel } from './core/settings';
 import { StateMachine } from './core/state';
 import { FollowCamera } from './player/camera';
+import { LENS } from './player/tuning';
 import { Player, type Level } from './player/controller';
 import { along, pathLength, wayIn, type Point } from './player/doorway';
 import { createMaterials } from './render/materials/library';
@@ -67,7 +68,7 @@ const mark = (what: string): void => { loaded[what] = Math.round(performance.now
 
 const renderer = createRenderer(canvas, quality);
 const scene = new Scene();
-const camera = new PerspectiveCamera(52, innerWidth / innerHeight, 0.08, 120);
+const camera = new PerspectiveCamera(LENS.fov, innerWidth / innerHeight, LENS.near, LENS.far);
 applyEnvironment(renderer, scene);
 
 // The workers start on the guests and the room's textures at once, while the street is put up here.
@@ -905,7 +906,8 @@ const session = new Session(players.length, {
     netLine();
     listPeople();
   },
-  show: (on) => { showOn = on || share.active; },
+  // The host's key shows and hides the shared screen for everyone; with nothing shared there is no show.
+  show: (on) => { showOn = on && share.active; },
   channel: (i) => { offAir = 0; tuneTo(i, false); },
   swapped: (from, to) => {
     if (dressing?.asked && from === dressing.from) {
@@ -1077,8 +1079,11 @@ input.onAction((action) => {
     else player.interact();
   }
   else if (action === 'show') {
+    // The show is a shared screen: sharing one starts it (share.onChange), and this key hides and
+    // shows it again. With nothing shared there is nothing to show.
+    if (!share.active) hud.say(`Share a screen first: ${labelFor(input.bindings.primary('share'), hud.currentLayout)}`);
     // In a shared room the show is the host's to start and stop, and it starts and stops for everyone.
-    if (session.online && !session.isHost) hud.say('Only the host starts and stops the show');
+    else if (session.online && !session.isHost) hud.say('Only the host starts and stops the show');
     else { showOn = !showOn; session.setShow(showOn); }
   }
   else if (action === 'share') {
@@ -1230,7 +1235,7 @@ const frame = (dt: number, time: number): void => {
   const idle = state.current === 'room' && !leanIn && !dressing && !tuning && !using;
   const seat = idle ? player.seatInReach() : null;
   hud.setSeated(player.seat !== null);
-  hud.setShow(showOn, share.own && share.active);
+  hud.setShow(showOn, share.own && share.active, share.active);
   hud.setWatching(lean > 0.5);
   const propHere = idle ? atProp() : null;
   if (street && !walk && step === frame) hud.setPrompt('Step inside', seatAt.set(0.33, 1.05, FRONT + 0.05), camera);

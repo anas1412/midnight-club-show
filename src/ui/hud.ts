@@ -232,8 +232,12 @@ export class Hud {
     this.root.classList.toggle('taught', taught);
   }
 
-  /** Lights the show's key while the show is running, and the share key while this player is sharing. */
-  setShow(running: boolean, sharing: boolean): void {
+  /**
+   * Lights the show's key while the show is running, and the share key while this player is sharing.
+   * The show's key is only offered while a screen is shared (`shared`): it shows and hides that screen.
+   */
+  setShow(running: boolean, sharing: boolean, shared: boolean): void {
+    this.showItem.classList.toggle('off', !shared);
     this.showItem.classList.toggle('lit', running);
     this.shareItem.classList.toggle('lit', sharing);
   }
