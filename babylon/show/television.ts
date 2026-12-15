@@ -16,7 +16,8 @@ import { damp, lerp } from '../../src/core/math';
 import { WALK } from '../../src/player/tuning';
 import { CHANNELS } from '../../src/show/channels';
 import { LAYOUT, UP } from '../../src/world/layout';
-import { feet, onFloor, type Hold, type PlayerBody } from '../player/body';
+import { feet, type Hold, type PlayerBody } from '../player/body';
+import type { Zones } from '../player/zones';
 import type { Chooser, ChooserKey, Spot } from '../player/interact';
 import type { TvProp } from '../world/tv';
 import { loudnessAt, Tube } from './tube';
@@ -37,6 +38,8 @@ export interface TelevisionOptions {
   /** The player's guest, and the Hold that walks it to the knobs and keeps it there. */
   body: PlayerBody;
   hold: Hold;
+  /** Where the knobs are reached: a zone (player/zones.ts) round the stand, as far as REACH, on the cinema's floor. */
+  zones: Zones;
   /** Told when this guest turns the set, for the room to follow (src: session.setChannel). */
   onTurn?: (channel: number) => void;
   /**
@@ -84,6 +87,7 @@ export class Television implements Spot {
     const { x, z, yaw } = this.at;
     const c = Math.cos(yaw), s = Math.sin(yaw);
     this.stand = { x: x + c * TV_SIDE + s * TV_FRONT, z: z - s * TV_SIDE + c * TV_FRONT, reach: REACH };
+    o.zones.circle('tv', null, this.stand, UP, REACH);
     this.promptAt = new Vector3(x + c * 0.4 + s * 0.25, UP + 0.8, z - s * 0.4 + c * 0.25);
     this.tube = new Tube(o.canvas.parentElement ?? document.body, o.canvas, CHANNELS[0]?.id ?? '');
     // The set never moves once the house is built.
@@ -111,9 +115,7 @@ export class Television implements Spot {
 
   /** Whether the guest stands where the knobs are reached: before the set, on the cinema's floor, not held (seated, at a prop). */
   here(): boolean {
-    if (!CHANNELS.length || this.o.hold.active || !onFloor(this.o.body, UP)) return false;
-    const p = feet(this.o.body);
-    return Math.hypot(p.x - this.stand.x, p.z - this.stand.z) < this.stand.reach;
+    return CHANNELS.length > 0 && !this.o.hold.active && this.o.zones.in('tv');
   }
 
   prompt(): { text: string; at: Vector3 } {

@@ -12,9 +12,10 @@ import { validCode } from '../../src/net/protocol';
 import { inviteLink } from '../../src/net/session';
 import { WALK } from '../../src/player/tuning';
 import { PROPS, type PropName } from '../world/hall';
-import { CAST, feet, Hold, onFloor, type PlayerBody } from './body';
+import { CAST, Hold, type PlayerBody } from './body';
 import type { Dressing } from './dressing';
 import type { RoomLink } from './link';
+import type { Zones } from './zones';
 
 export type { PropName } from '../world/hall';
 
@@ -46,6 +47,8 @@ export interface PropsOptions {
   body: PlayerBody;
   /** Shared with the seats and the mirror: the guest is held at the prop while using it. */
   hold: Hold;
+  /** Where each prop is used: a zone (zones.ts) round its spot, as far as REACH, on the hall's floor. */
+  zones: Zones;
   ui: PropsUI;
   /** Where each prop's plates hang (babylon/world hall.faces): the prompt floats there and the camera frames it. */
   faces: Record<PropName, TransformNode>;
@@ -74,6 +77,7 @@ export class Props {
 
   constructor(private o: PropsOptions) {
     for (const name of Object.keys(RESTING) as PropName[]) o.ui.plates[name]?.show(RESTING[name]);
+    for (const name of Object.keys(PROPS) as PropName[]) o.zones.circle('prop', name, PROPS[name].stand, 0, REACH);
     this.actions = {
       host: () => this.host(),
       join: (code) => this.join(code),
@@ -88,13 +92,8 @@ export class Props {
 
   /** The prop whose spot the player stands at, in the hall, standing free: the one interact would take up. */
   here(): PropName | null {
-    if (this.o.hold.active || !onFloor(this.o.body, 0)) return null;
-    const p = feet(this.o.body);
-    for (const name of Object.keys(PROPS) as PropName[]) {
-      const s = PROPS[name].stand;
-      if (Math.hypot(p.x - s.x, p.z - s.z) < REACH) return name;
-    }
-    return null;
+    if (this.o.hold.active) return null;
+    return this.o.zones.inside('prop')[0] ?? null;
   }
 
   /** Where the prompt for a prop floats: on its face, where the plates hang. */
@@ -152,12 +151,6 @@ export class Props {
   private tell(text: string): void {
     if (this.using) this.o.ui.plates[this.using]?.say(text);
     else this.o.ui.hud.say(text);
-  }
-
-  /** How a call is going: on the prop that rang, if it is in hand; on screen if the house rang by itself. */
-  private callSays(text: string, important = false): void {
-    if (this.calling && this.using === this.calling) this.o.ui.plates[this.calling]?.say(text);
-    else if (text) this.o.ui.hud.say(text, important);
   }
 
   /** Guest book: opens a room with this browser as host. */
@@ -223,7 +216,7 @@ export class Props {
   /** Steps away from the prop; stepping away from a call that has not got through yet hangs it up. */
   private back(): void {
     const link = this.o.link();
-    if (link && this.calling && this.calling === this.using && link.me < 0) { link.close(); this.calling = null; }
+    if (link && this.calling && this.calling === this.using && link.me < 0) this.hangUp('');
     this.stop();
   }
 
@@ -251,7 +244,7 @@ export class Props {
       return;
     }
     const other = this.free(mine, 1);
-    if (other < 0) { this.callSays('That room is full', true); link.close(); return; }
+    if (other < 0) { this.hangUp('That room is full'); return; }
     const was = this.o.body.guest.name, calling = this.calling;
     void this.o.dressing.becomeGuest(other).then((on) => {
       if (!on || this.calling !== calling) return;
@@ -280,6 +273,16 @@ export class Props {
     if (this.using === was) plates?.show({ step: 'inside', code: link.code });
     else { plates?.show(RESTING[was]); this.o.ui.hud.say(`You are in room ${link.code}. ${this.cameAs}The others are upstairs: take the stairs in the corner.`); }
     this.cameAs = '';
+  }
+
+  /**
+   * Ends, from here, the call this browser rang: the link is closed and the props are put back as
+   * the room's own closing puts them (closed()). Closing the link tells nobody (src Session.close()
+   * fires no closed event), so without this the call would stay under way on its prop.
+   */
+  private hangUp(reason: string): void {
+    this.o.link()?.close();
+    this.closed(reason);
   }
 
   /** The room is gone or could not be reached: the props go back to what they offer offline. `quiet`: on the street, where nothing is said. */

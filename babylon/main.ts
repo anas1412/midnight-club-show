@@ -15,11 +15,13 @@ import { buildColliders, buildStreetColliders } from './colliders';
 import { arrival } from './player/arrival';
 import { buildGuest, idle, SPECIES, Workshop, type Guest, type SpeciesId } from './characters';
 import { CAST, Hold, type PlayerBody } from './player/body';
+import { Zones } from './player/zones';
 import { Dressing } from './player/dressing';
 import { Interact, type Spot } from './player/interact';
 import { Props } from './player/props';
 import { Seating } from './player/seats';
 import { buildHouse } from './world';
+import { Curtain } from './ui/curtain';
 import { Lean, THEATRE_LAYER } from './show/lean';
 import { Sound } from './show/sound';
 import { Television } from './show/television';
@@ -31,7 +33,8 @@ import { qualityFor } from '../src/render/quality';
 import { applyLook } from './look';
 import { mountUI } from './ui';
 import { mountNetwork, type Network } from './net';
-import { STAIR_PATH, STANDING, UP } from '../src/world/layout';
+import { DOOR, STAIR_PATH, STANDING, UP } from '../src/world/layout';
+import { INNER } from '../src/world/street';
 import { LENS, RUN, VIEW, WALK } from '../src/player/tuning';
 import type { Action } from '../src/core/bindings';
 
@@ -76,6 +79,12 @@ if (!wantWebGL && hasGpu && (await WebGPUEngine.IsSupportedAsync)) {
 report.engine = engine.isWebGPU ? 'WebGPU' : `WebGL${(engine as Engine).webGLVersion ?? ''}`;
 report.gpu = adapterInfo ?? (engine as Engine).getGlInfo?.();
 log('Engine created:', report.engine, engine.description, 'Babylon', Engine.Version);
+// Babylon's loading screen from the first moment: over building the house and the guests, then
+// compiling every pipeline (below), until there is a whole picture to show.
+const curtain = new Curtain();
+engine.loadingScreen = curtain;
+engine.displayLoadingUI();
+curtain.progress(0.08, 'Lighting the lamps');
 // Picture quality as the game chooses it: the player's saved setting, or ?quality= (src/main.ts).
 const settings = loadSettings();
 const asked = params.get('quality');
@@ -117,10 +126,12 @@ const standerId: SpeciesId = walkerId === 'fox' ? 'rat' : 'fox';
 const tailor = (species: SpeciesId, garments = SPECIES[species]().outfit.garments) => workshop.make({ species, garments, cell: QUALITY.bodyCell });
 const walkerCut = tailor(walkerId, walkerOutfit.garments), standerCut = tailor(standerId);
 const house = await buildHouse(scene, QUALITY);
+curtain.progress(0.35, 'Dressing the guests');
 // Each guest its own materials (on the house's textures): it carries the light of the room it is in (world/bounce.ts).
 // `let`: the mirror changes who the player is (player/dressing.ts, become() below).
 let walker = await buildGuest(scene, { species: walkerId, outfit: walkerOutfit, quality: QUALITY, mats: createMaterials(scene, house.textures), workshop, tailored: walkerCut });
 const stander = await buildGuest(scene, { species: standerId, quality: QUALITY, mats: createMaterials(scene, house.textures), workshop, tailored: standerCut });
+curtain.progress(0.55, 'Setting the rooms');
 // The workshop stays open: the mirror builds guests and tailors clothes in its workers, not on the page.
 buildColliders(scene, house.room.boxes, house.hall.boxes);
 buildStreetColliders(scene, house.door);
@@ -181,6 +192,8 @@ let yaw = 0; // turned to the street's camera by arrival.ts facing
 // Hold that moves it when it is not walking: easing onto a seat, to the mirror or a prop.
 const body: PlayerBody = { controller, get guest() { return walker; }, get yaw() { return yaw; }, set yaw(v) { yaw = v; } };
 const hold = new Hold(body);
+// Where the guest can use something (player/zones.ts): Havok triggers, the feet looked up among them each frame.
+const zones = new Zones(scene, body);
 const up = new Vector3(0, 1, 0);
 const forwardLocalSpace = new Vector3(0, 0, 1);
 const characterOrientation = Quaternion.Identity();
@@ -474,7 +487,7 @@ for (const p of Object.values(ui.plates)) if (p) house.enter(p, [p.mesh], [p.mat
 
 // --- Seats, the mirror and the props (player/). They reach the shared room through the network's
 // RoomLink (babylon/net, made below), which hands the room's answers back to them.
-const seating = new Seating(body, hold, house.room.seats, UP);
+const seating = new Seating(body, hold, house.room.seats, UP, zones);
 /** Makes `g` the player's guest: shown where the walker stands, carried by a capsule of its size, lit and shadowed; the one left is hidden. */
 function become(g: Guest): void {
   const was = walker, p = controller.getPosition();
@@ -503,29 +516,31 @@ async function buildHidden(species: SpeciesId): Promise<Guest> {
   return g;
 }
 const dressing = new Dressing({
-  body, hold, hud: ui.hud, link: () => net.link,
+  body, hold, zones, hud: ui.hud, link: () => net.link,
   build: (species) => buildHidden(species),
   become,
   remember: (g, outfit) => { settings.guest = g.name; settings.outfit = outfit; saveSettings(settings); },
 });
 const props = new Props({
-  body, hold, ui, faces: house.hall.faces, dressing, link: () => net.link,
+  body, hold, zones, ui, faces: house.hall.faces, dressing, link: () => net.link,
   // Room codes are upper case (src/net/protocol.ts validCode); an invite link may carry it either way.
   invited: (params.get('room') ?? '').toUpperCase(),
   armVoice: () => net.armVoice(),
   leave: () => ui.leave(),
 });
 ui.setMenu(props.actions);
-// The front door from inside: the interact key leaves (the street's arrival.ts).
+// The front door from inside: the interact key leaves (the street's arrival.ts). Its zone is the
+// floor just inside the door, as wide as the doorway's reach (src/main.ts atDoor).
+zones.box('door', null, new Vector3(-DOOR.w * 0.8, -0.5, INNER - 0.95), new Vector3(DOOR.w * 0.8, 0.5, INNER));
 const door: Spot = {
-  here: () => way.stage === 'house' && !hold.active && way.atDoor(feetNow()),
+  here: () => way.stage === 'house' && !hold.active && zones.in('door'),
   prompt: () => ({ text: 'Leave', at: way.prompts.leave }),
   use: () => ui.leave(),
 };
 // The television (show/television.ts): its knobs are one of the things interact uses, and its chooser holds the keys while tuning.
 // Anyone in the room may turn the set, and it turns for everyone; off the air, the host's word (or yours alone) moves it on.
 const tv = new Television({
-  tv: house.room.tv, hud: ui.hud, canvas, body, hold,
+  tv: house.room.tv, hud: ui.hud, canvas, body, hold, zones,
   onTurn: (channel) => net.session.setChannel(channel),
   leads: () => !net.session.online || net.session.isHost,
 }, sound);
@@ -616,6 +631,7 @@ scene.onBeforeRenderObservable.add(() => {
   ui.update(dt, net.voices());
   // Held, the guest is placed by the Hold (it moves the controller with it); then the seat, the prompt and the prop's camera.
   hold.update(dt);
+  zones.update();
   seating.update(dt);
   if (way.stage === 'house') interact.update();
   propCameraUpdate(dt);
@@ -645,15 +661,15 @@ scene.onBeforeRenderObservable.add(() => {
 });
 
 // The loop runs first: readiness (shaders, shadow maps) is reached by rendering, behind Babylon's
-// loading screen, which stays up until every pipeline has been compiled (see below).
-engine.loadingUIText = 'Opening the house';
-engine.displayLoadingUI();
+// loading screen (up since the engine was made), which stays up until every pipeline has been compiled (see below).
 engine.runRenderLoop(() => scene.render());
 log('Render loop started; waiting for the scene to be ready');
 await scene.whenReadyAsync();
+curtain.progress(0.7, 'Catching the light');
 await look?.ready;
 await house.bounce.ready;
 log('Bounce: each room captured and filtered');
+curtain.progress(0.85, 'Warming the projector');
 // Frozen only now: a PBR material frozen before the environment is set keeps its first shader.
 house.freeze();
 log('Look:', look ? 'environment, ACES, bloom and grade on' : 'off (?look=0)');

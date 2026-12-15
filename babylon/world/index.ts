@@ -6,7 +6,7 @@
 // the hall and the cinema each keep their own light, and each has its own bounce.
 import { atmosphere, type Atmosphere } from './atmosphere';
 import {
-  Constants, Vector3, WebGPUEngine, type AbstractMesh, type Light, type Material, type Mesh, type Node, type Scene, type ShadowGenerator, TransformNode,
+  Constants, Vector3, WebGPUEngine, type AbstractMesh, type Light, type MaterialDefines, type Material, type Mesh, type Node, type Scene, type ShadowGenerator, TransformNode,
 } from '@babylonjs/core';
 import type { Quality } from '../../src/render/quality';
 import { HALL, UP } from '../../src/world/layout';
@@ -100,6 +100,24 @@ function under(root: Node): Node[] {
   return out;
 }
 
+/**
+ * Babylon 9.40 sets a material's AREALIGHTUSED define when an area light reaches it
+ * (areaLight.pure.js prepareLightSpecificDefines) and never clears it again: PrepareDefinesForLights
+ * (materialHelper.functions.js) resets each light slot but not that define. A guest who leaves the
+ * cinema (the screen's and the TV's RectAreaLights) then still declares the LTC textures, which only
+ * an area light binds: WebGPU refuses the draw (createBindGroup, resource undefined) and the frame is
+ * lost. So when meshes change rooms the define is cleared, and the lights they now have set it again
+ * if one of them is an area light.
+ */
+function forgetAreaLights(meshes: AbstractMesh[]): void {
+  for (const m of meshes) {
+    for (const sm of m.subMeshes ?? []) {
+      const d = sm.materialDefines as (MaterialDefines & { AREALIGHTUSED?: boolean }) | null;
+      if (d && d.AREALIGHTUSED) { d.AREALIGHTUSED = false; d.markAsLightDirty(); }
+    }
+  }
+}
+
 export async function buildHouse(scene: Scene, quality: Quality): Promise<House> {
   // The worker's baked textures are not used: the surfaces are drawn on the GPU (render/textures.ts).
   // Each room its own materials (sharing the textures), so each can be lit by its own bounce.
@@ -122,8 +140,21 @@ export async function buildHouse(scene: Scene, quality: Quality): Promise<House>
   const street = buildExterior(streetKit, lights);
   const opener = doorway(scene, door);
 
+  // Which rooms are drawn, and what stands in each (enter()): whatever stands in a room is drawn with
+  // it. A room out of sight has its lights off, so its cluster holds no lights; a guest or plate left
+  // drawn there would be lit by an empty cluster (WebGPU: a bind group with no texture), and could
+  // not be seen anyway. Hidden by layerMask 0, which no camera or render target draws and nothing
+  // else here sets.
+  const drawn: Record<RoomName, boolean> = { cinema: true, hall: true, street: true };
+  const standing = new Map<object, { meshes: AbstractMesh[]; place: RoomName }>();
+  const reveal = (meshes: AbstractMesh[], shown: boolean): void => { for (const m of meshes) m.layerMask = shown ? 0x0fffffff : 0; };
+  const shows = (name: RoomName, show: (shown: boolean) => void) => (shown: boolean): void => {
+    show(shown);
+    drawn[name] = shown;
+    for (const s of standing.values()) if (s.place === name) reveal(s.meshes, shown);
+  };
   // The switches, and which rooms are drawn (atmosphere.ts).
-  const air = atmosphere(scene, lights, room, hall, street);
+  const air = atmosphere(scene, lights, { ...room, show: shows('cinema', room.show) }, { ...hall, show: shows('hall', hall.show) }, { ...street, show: shows('street', street.show) });
 
   // Every mesh: shadows as each part asked, still ones frozen in place. The street's meshes cast
   // into no shadow map: the only lights with shadows are the cinema's floor lamps, kept off the street (below).
@@ -193,6 +224,7 @@ export async function buildHouse(scene: Scene, quality: Quality): Promise<House>
         for (const r of ['cinema', 'hall', 'street'] as const) {
           if (r === place) lights.includeRoom(r, meshes); else lights.excludeRoom(r, meshes);
         }
+        forgetAreaLights(meshes);
         // Out on the street, out of the floor lamps' light (see above); back in, in it again.
         for (const lamp of lights.lamps) {
           const out = lamp.excludedMeshes;
@@ -204,6 +236,12 @@ export async function buildHouse(scene: Scene, quality: Quality): Promise<House>
         }
         rooms.set(key, place);
         changed = true;
+      }
+      // Drawn as its room is (see drawn, above); a guest dressed anew brings new meshes.
+      const s = standing.get(key);
+      if (!s || s.place !== place || s.meshes !== meshes) {
+        standing.set(key, { meshes, place });
+        reveal(meshes, drawn[place]);
       }
       return changed;
     },

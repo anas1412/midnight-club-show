@@ -12,13 +12,31 @@
 //   through it: the threshold, the step, the garden, the house front and what stands in the garden,
 //   and the door's leaf, which swings with the door as a Havok animated body.
 import {
-  Mesh, MeshBuilder, PhysicsAggregate, PhysicsMotionType, PhysicsPrestepType, PhysicsShapeType, Quaternion, Vector3, VertexData, type Scene,
+  Mesh, MeshBuilder, PhysicsAggregate, type PhysicsShape, PhysicsMotionType, PhysicsPrestepType, PhysicsShapeType, Quaternion, Vector3, VertexData, type Scene,
 } from '@babylonjs/core';
 import type { Box } from '../src/world/colliders';
 import { DOOR, DOORWAY, HALL, STAIRS, UP, WALL, WELL } from '../src/world/layout';
 import { ROOM } from '../src/world/layout';
 import { BACK, DEPTH, EAVES, FRONT, GATE_Z, GROUND, HALF, INNER, wallPieces } from '../src/world/street';
 import type { FrontDoor } from './world/fixtures';
+
+/**
+ * Havok collision filter groups (PhysicsShape filterMembershipMask / filterCollideMask), set on every
+ * shape the Babylon build makes, so a query can ask for one group only:
+ * - HOUSE: what walkers collide with (everything in this file);
+ * - WALKER: the walker's capsule (player/zones.ts keeps it so as the capsule changes);
+ * - the zones (player/zones.ts): triggers in groups of their own, one per kind, that collide with
+ *   nothing and are found only by queries that ask for their group.
+ * Walls and walkers collide with each other and with nothing else.
+ */
+export const FILTER = { HOUSE: 1 << 0, WALKER: 1 << 1, MIRROR: 1 << 2, PROP: 1 << 3, TV: 1 << 4, DOOR: 1 << 5, SEAT: 1 << 6 } as const;
+
+/** Puts a collider of the house in the HOUSE group, colliding with the house and walkers. */
+function house(shape: PhysicsShape | null | undefined): void {
+  if (!shape) return;
+  shape.filterMembershipMask = FILTER.HOUSE;
+  shape.filterCollideMask = FILTER.HOUSE | FILTER.WALKER;
+}
 
 /** A solid box from corner to corner, for Havok: invisible, unpickable, never moving. */
 function solidBox(scene: Scene, name: string, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): void {
@@ -27,7 +45,7 @@ function solidBox(scene: Scene, name: string, x0: number, x1: number, y0: number
   m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
   m.isVisible = false; m.isPickable = false;
   m.computeWorldMatrix(true);
-  new PhysicsAggregate(m, PhysicsShapeType.BOX, { mass: 0, friction: 0.6 }, scene);
+  house(new PhysicsAggregate(m, PhysicsShapeType.BOX, { mass: 0, friction: 0.6 }, scene).shape);
 }
 /** The front doorway's hole through the front wall, across (x) and up (y). */
 const DOORWAY_HOLE = { x0: -DOORWAY.w / 2, x1: DOORWAY.w / 2, y0: -1, y1: DOORWAY.h };
@@ -41,7 +59,7 @@ export function buildColliders(scene: Scene, roomBoxes: Box[], hallBoxes: Box[])
     m.rotationQuaternion = Quaternion.FromEulerAngles(0, yaw, 0);
     m.isVisible = false; m.isPickable = false;
     m.computeWorldMatrix(true);
-    new PhysicsAggregate(m, PhysicsShapeType.BOX, { mass: 0, friction: 0.6 }, scene);
+    house(new PhysicsAggregate(m, PhysicsShapeType.BOX, { mass: 0, friction: 0.6 }, scene).shape);
   };
 
   // Floors: the hall's, and the cinema's round the stairwell.
@@ -85,7 +103,7 @@ export function buildColliders(scene: Scene, roomBoxes: Box[], hallBoxes: Box[])
     m.position.copyFrom(Vector3.Center(a, b).subtract(normal.scale(thick / 2)));
     m.isVisible = false; m.isPickable = false;
     m.computeWorldMatrix(true);
-    new PhysicsAggregate(m, PhysicsShapeType.BOX, { mass: 0, friction: 0.6 }, scene);
+    house(new PhysicsAggregate(m, PhysicsShapeType.BOX, { mass: 0, friction: 0.6 }, scene).shape);
   };
   // Under each tread, solid to one riser below it: closes the space under the flight, below the ramp.
   for (let i = 0; i < steps; i++) {
@@ -116,7 +134,7 @@ export function buildColliders(scene: Scene, roomBoxes: Box[], hallBoxes: Box[])
     data.indices = [0, 1, 2, 1, 3, 2, 4, 6, 5, 5, 6, 7, 0, 4, 1, 1, 4, 5, 2, 3, 6, 3, 7, 6, 0, 2, 4, 2, 6, 4, 1, 5, 3, 3, 5, 7];
     data.applyToMesh(hull);
     hull.isVisible = false; hull.isPickable = false;
-    new PhysicsAggregate(hull, PhysicsShapeType.CONVEX_HULL, { mass: 0 }, scene);
+    house(new PhysicsAggregate(hull, PhysicsShapeType.CONVEX_HULL, { mass: 0 }, scene).shape);
   };
   banister(first.x0 + 0.04, first.z0 + 0.1, first.x0 + 0.04, first.z1, rise, landing.y);
   banister(second.x0, second.z0 + 0.04, second.x1 + 0.1, second.z0 + 0.04, landing.y, UP);
@@ -176,7 +194,9 @@ export function buildStreetColliders(scene: Scene, door: FrontDoor): void {
   leaf.isVisible = false; leaf.isPickable = false;
   door.hinge.computeWorldMatrix(true);
   leaf.computeWorldMatrix(true);
-  const body = new PhysicsAggregate(leaf, PhysicsShapeType.BOX, { mass: 0, friction: 0.6 }, scene).body;
+  const leafAggregate = new PhysicsAggregate(leaf, PhysicsShapeType.BOX, { mass: 0, friction: 0.6 }, scene);
+  house(leafAggregate.shape);
+  const body = leafAggregate.body;
   body.setMotionType(PhysicsMotionType.ANIMATED);
   body.setPrestepType(PhysicsPrestepType.ACTION);
   body.disablePreStep = false;

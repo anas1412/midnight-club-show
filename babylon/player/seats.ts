@@ -3,8 +3,9 @@
 // again, it rises and steps out to the floor in front of the seat, and the walk takes over. The
 // controller is out of the walk the whole time (Hold), so the seat's own collider never pushes it.
 import type { Motion } from '../characters';
-import { nearestFreeSeat, standPoint, type Seat } from '../../src/player/seats';
-import { feet, Hold, onFloor, type PlayerBody } from './body';
+import { SEAT_REACH, standPoint, type Seat } from '../../src/player/seats';
+import { Hold, type PlayerBody } from './body';
+import type { Zones } from './zones';
 
 /** Seconds to ease onto a seat: the game's glide onto it, damp(9), is 95% there in a third of a second. */
 const SIT = 1 / 3;
@@ -21,9 +22,12 @@ export class Seating {
 
   /**
    * `seats`: the cinema's (babylon/world room.seats), each `y` its cushion's height over `floor`.
-   * `hold` is shared with the mirror and the props: one thing holds the guest at a time.
+   * `hold` is shared with the mirror and the props: one thing holds the guest at a time. Each seat
+   * is a zone (zones.ts) as far round it as a guest reaches to sit (SEAT_REACH), open while free.
    */
-  constructor(private body: PlayerBody, private hold: Hold, private seats: Seat[], private floor: number) {}
+  constructor(private body: PlayerBody, private hold: Hold, private seats: Seat[], private floor: number, private zones: Zones) {
+    for (const seat of seats) zones.circle('seat', seat, seat, floor, SEAT_REACH, () => !seat.occupant);
+  }
 
   /** Whether the guest is on a seat or still getting onto or off it. */
   get busy(): boolean { return this.seat !== null || this.rising; }
@@ -31,11 +35,10 @@ export class Seating {
   /** The index of the seat held in the room's list, for the network's GuestState; -1 standing. */
   get index(): number { return this.seat ? this.seats.indexOf(this.seat) : -1; }
 
-  /** The seat the player could take right now: the nearest free one in reach, on its floor, while standing free. */
+  /** The seat the player could take right now: the nearest free one whose zone the feet are in, while standing free. */
   inReach(): Seat | null {
-    if (this.seat || this.hold.active || !onFloor(this.body, this.floor)) return null;
-    const p = feet(this.body);
-    return nearestFreeSeat(this.seats, p.x, p.z);
+    if (this.seat || this.hold.active) return null;
+    return this.zones.inside('seat')[0] ?? null;
   }
 
   /** Sits on the nearest seat in reach, or gets up. Returns whether anything happened. */

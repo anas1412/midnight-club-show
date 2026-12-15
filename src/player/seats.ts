@@ -11,8 +11,11 @@ export interface Seat {
   occupant: string | null;
 }
 
+/** How near a seat a guest must stand to sit on it, metres. */
+export const SEAT_REACH = 1.5;
+
 /** The closest empty seat within `maxDist` of a point on the floor, if any. */
-export function nearestFreeSeat(seats: readonly Seat[], x: number, z: number, maxDist = 1.5): Seat | null {
+export function nearestFreeSeat(seats: readonly Seat[], x: number, z: number, maxDist = SEAT_REACH): Seat | null {
   let best: Seat | null = null, bestDist = maxDist;
   for (const s of seats) {
     if (s.occupant) continue;

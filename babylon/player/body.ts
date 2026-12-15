@@ -8,7 +8,6 @@ import { EasingFunction, Scalar, SineEase, Vector3, type PhysicsCharacterControl
 import { angleDelta } from '../../src/core/math';
 import type { Guest, SpeciesId } from '../characters';
 import { SPECIES } from '../characters';
-import { STAIRS, UP } from '../../src/world/layout';
 
 /** The player's guest, as babylon/main.ts drives it. */
 export interface PlayerBody {
@@ -28,8 +27,6 @@ export interface Pose { x: number; y: number; z: number; yaw: number }
  */
 export const CAST: readonly SpeciesId[] = Object.keys(SPECIES) as SpeciesId[];
 
-/** How far one step of the stairs rises: feet within half of it of a floor stand on that floor, not on the stairs. */
-const STEP = UP / 2 / STAIRS.steps;
 
 /** Where the guest's feet are: the controller's centre less its foot offset (half the capsule, as Babylon keeps it). */
 export function feet(body: PlayerBody): Pose {
@@ -37,10 +34,6 @@ export function feet(body: PlayerBody): Pose {
   return { x: p.x, y: p.y - body.controller.footOffset, z: p.z, yaw: body.yaw };
 }
 
-/** Whether the guest stands on the floor at height `floor` (0 the hall, UP the cinema), not on the stairs. */
-export function onFloor(body: PlayerBody, floor: number): boolean {
-  return Math.abs(feet(body).y - floor) < STEP / 2;
-}
 
 /** Puts the controller's feet at `p`, still. */
 function teleport(body: PlayerBody, p: Pose): void {

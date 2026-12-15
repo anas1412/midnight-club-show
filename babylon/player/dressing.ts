@@ -12,13 +12,16 @@ import { SPECIES } from '../characters';
 import type { Hud } from '../ui/hud';
 import { MIRROR } from '../../src/world/layout';
 import { WALK } from '../../src/player/tuning';
-import { CAST, feet, Hold, onFloor, type PlayerBody } from './body';
+import { CAST, Hold, type PlayerBody } from './body';
 import type { RoomLink } from './link';
+import type { Zones } from './zones';
 
 export interface DressingOptions {
   body: PlayerBody;
   /** Shared with the seats and the props: the guest is held before the mirror while dressing. */
   hold: Hold;
+  /** Where the mirror is used: a zone (zones.ts) round its spot, as far as MIRROR.reach, on the hall's floor. */
+  zones: Zones;
   hud: Pick<Hud, 'setChooser'>;
   /** Builds a guest of `species` in its own clothes, hidden (its root disabled) until worn. */
   build(species: SpeciesId): Promise<Guest>;
@@ -67,6 +70,7 @@ export class Dressing {
 
   constructor(private o: DressingOptions) {
     this.cast.set(o.body.guest.species, Promise.resolve(o.body.guest));
+    o.zones.circle('mirror', null, MIRROR.stand, 0, MIRROR.reach);
   }
 
   /** True at the mirror. */
@@ -80,9 +84,7 @@ export class Dressing {
 
   /** Whether the player stands where the mirror is used: before it, in the hall, on its floor. */
   here(): boolean {
-    if (this.o.hold.active || !onFloor(this.o.body, 0)) return false;
-    const p = feet(this.o.body);
-    return Math.hypot(p.x - MIRROR.stand.x, p.z - MIRROR.stand.z) < MIRROR.reach;
+    return !this.o.hold.active && this.o.zones.in('mirror');
   }
 
   /** Steps up to the mirror: the guest walks to its spot facing the glass, and the guest turn begins. */
