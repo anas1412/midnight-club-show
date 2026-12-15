@@ -16,7 +16,7 @@ export interface MirrorProp {
   object: TransformNode;
   /** The glass, kept out of the merge: it carries the reflection. */
   glass: Mesh;
-  /** The reflection. It draws every mesh of the scene but the glass itself (renderListPredicate), guests included. */
+  /** The reflection: every mesh of the scene but the glass itself, until the house narrows it to what the glass faces (world/index.ts). */
   reflection: MirrorTexture;
   /** Sets the height of the reflected picture, in pixels. */
   setPixels(pixels: number): void;

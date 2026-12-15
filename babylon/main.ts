@@ -83,6 +83,18 @@ log('Engine created:', report.engine, engine.description, 'Babylon', Engine.Vers
 // compiling every pipeline (below), until there is a whole picture to show.
 const curtain = new Curtain();
 engine.loadingScreen = curtain;
+// The canvas's size, followed from the start (the window resized while loading too): the engine is
+// resized once the size has held still for SETTLE ms. A resize rebuilds every render target at the
+// new size and, under snapshot rendering, records every draw again (SnapshotRenderingHelper's own
+// onResize); a window being dragged fires dozens a second, and each was a full resize and a new
+// recording, so the picture stalled and swung between sizes while the window moved. Until it
+// settles the browser shows the last frame scaled to the canvas.
+const SETTLE = 200;
+let settling = 0;
+new ResizeObserver(() => {
+  clearTimeout(settling);
+  settling = window.setTimeout(() => engine.resize(), SETTLE);
+}).observe(canvas);
 engine.displayLoadingUI();
 curtain.progress(0.08, 'Lighting the lamps');
 // Picture quality as the game chooses it: the player's saved setting, or ?quality= (src/main.ts).
@@ -662,6 +674,36 @@ scene.onBeforeRenderObservable.add(() => {
 
 // The loop runs first: readiness (shaders, shadow maps) is reached by rendering, behind Babylon's
 // loading screen (up since the engine was made), which stays up until every pipeline has been compiled (see below).
+// Each guest's shaders for every room, behind the loading screen. A room lights a guest with its own
+// lights only (world/index.ts enter(): includeRoom/excludeRoom), and a PBR material compiles a
+// shader for each set of lights reaching it, so a guest walking into a room it had never stood in
+// had its shaders compiled there and then, the frame waiting on them (measured: 36 new shaders and
+// a 4.9 s frame on stepping inside). Babylon keeps every compiled effect by its code and defines,
+// so the guests' shaders built here are found again when they walk in; forceCompilationAsync
+// compiles on its own timer, before the render loop runs. Then each goes back where it stands.
+const ROOMS = ['street', 'hall', 'cinema'] as const;
+async function dressForEveryRoom(guests: Guest[]): Promise<void> {
+  for (const room of ROOMS) {
+    for (const g of guests) house.enter(g, g.meshes, materialsOf(g.meshes), room, true);
+    await Promise.all(guests.flatMap((g) => g.meshes.filter((m) => m.material && m.subMeshes?.length).map((m) => m.material!.forceCompilationAsync(m, { useInstances: m.hasThinInstances || m.hasInstances }))));
+    if (room === 'hall') await mirrorReady();
+  }
+  for (const g of guests) house.enter(g, g.meshes, materialsOf(g.meshes), house.bounce.roomAt(g.root.position), true);
+}
+/**
+ * The pier glass draws what it faces with its own shaders (a reflected camera and a clip plane are
+ * defines), the guests standing in the hall's light among it: compiled the first time the glass was
+ * seen (measured: most of the 86 shaders built on stepping inside). Babylon's readiness check skips
+ * meshes not enabled, so every room is shown, the door open, from the glass, until the reflection is
+ * ready; the first frame's atmosphere.update shows the rooms again as the camera has them.
+ */
+async function mirrorReady(): Promise<void> {
+  const reflection = house.hall.mirror.reflection;
+  house.atmosphere.update({ eye: house.hall.mirror.glass.getAbsolutePosition(), doorOpen: 1, showLevel: 0 });
+  while (!reflection.isReadyForRendering()) await new Promise((r) => setTimeout(r, 16));
+}
+curtain.progress(0.6, 'Dressing for every room');
+await dressForEveryRoom([walker, stander]);
 engine.runRenderLoop(() => scene.render());
 log('Render loop started; waiting for the scene to be ready');
 await scene.whenReadyAsync();
@@ -692,7 +734,6 @@ log('Loading screen hidden: every pipeline compiled');
 // The camera comes up the garden path from the gate now that there is something to see.
 way.restart();
 
-addEventListener('resize', () => engine.resize());
 
 function finishRoute(ok: boolean): void {
   const done = routeDone;

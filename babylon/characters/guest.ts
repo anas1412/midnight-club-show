@@ -87,6 +87,13 @@ function bends(rig: Rig): Bend[] {
 
 /** Layers are skipped beyond this distance, in metres (character.ts setDistance()). */
 const THIN_FROM = 3;
+/**
+ * Half the band around THIN_FROM in which the fur keeps the detail it has: thinned past 3.3 m, full
+ * again inside 2.7 m. The follow camera rests about 3 m from its own guest's feet (an arm of 2.6 m,
+ * src/player/tuning.ts, raised above them), and with one edge its sway switched the fur back and
+ * forth; each switch records the snapshot again (main.ts), so the scene flickered and stalled.
+ */
+const THIN_BAND = 0.3;
 /** Strand density of the fur shells (character.ts furMeshes(): 190 a metre). */
 const DENSITY = 190;
 
@@ -422,7 +429,7 @@ class NativeGuest implements Guest {
   }
 
   setDistance(metres: number): boolean {
-    const want = metres > THIN_FROM;
+    const want = this.thin ? metres > THIN_FROM - THIN_BAND : metres > THIN_FROM + THIN_BAND;
     if (want === this.thin) return false;
     this.thin = want;
     if (!this.wardrobe.fur) return false;

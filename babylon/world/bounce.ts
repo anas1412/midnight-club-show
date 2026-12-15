@@ -14,7 +14,7 @@
 //   afterwards follows the lights that made it, on each room's own materials (update()).
 // - Guests carry the cube of the room they stand in (follow()).
 import {
-  BaseTexture, Constants, HDRFiltering, PBRMaterial, ReflectionProbe, Texture, type AbstractMesh, type Material, type Scene, type Vector3,
+  BaseTexture, Constants, HDRFiltering, PBRMaterial, RawCubeTexture, ReflectionProbe, Texture, type AbstractMesh, type Material, type Scene, type Vector3,
 } from '@babylonjs/core';
 import { DOORWAY, STAIRS } from '../../src/world/layout';
 import { INNER } from '../../src/world/street';
@@ -95,8 +95,23 @@ export function bounce(scene: Scene, rooms: RoomCapture[]): Bounce {
   const shared = rooms.flatMap((r, i) => rooms.slice(i + 1).flatMap((o) => [...materials.get(r.name)!].filter((m) => materials.get(o.name)!.has(m))));
   if (shared.length) throw new Error(`Rooms share materials, so they cannot each have their own light: ${shared.map((m) => m.name).join(', ')}`);
 
-  /** Each room's light: the filtered cube, as a plain texture (see capture()). */
-  const cubes = new Map<RoomName, BaseTexture>();
+  // Until its capture, each room is lit by no bounce: a black cube, made as the filtered cubes are
+  // sampled (a cube, linear, with an irradiance cube). A PBR material compiles a shader for each set
+  // of its defines, and a reflection cube with its irradiance is part of that set: a material that
+  // got its bounce only after the capture had its shader built twice, once to be captured and once
+  // to be played (measured: 43 of the house's 156 PBR shaders). With the black cube from the start
+  // the capture draws with the shader the game plays with, and the real cube is only a new texture.
+  const black = new RawCubeTexture(scene, Array.from({ length: 6 }, () => new Uint8Array(4)), 1, Constants.TEXTUREFORMAT_RGBA, Constants.TEXTURETYPE_UNSIGNED_BYTE, false);
+  black.name = 'bounce:none';
+  black.gammaSpace = false;
+  black.irradianceTexture = black;
+  // Turned as a probe's cube is (Babylon's ReflectionProbe: invertZ in a right-handed scene), which
+  // the filtered cubes keep (capture()): the turn is a define (REFLECTIONMAP_OPPOSITEZ), and a black
+  // cube turned the other way had every material compiled again when its room's light came (measured:
+  // 74 shaders built on stepping inside).
+  black.invertZ = scene.useRightHandedSystem;
+  /** Each room's light: the filtered cube, as a plain texture (see capture()); black until captured. */
+  const cubes = new Map<RoomName, BaseTexture>(rooms.map((r) => [r.name, black]));
   /** Each room's light level when it was captured. */
   const base: Record<RoomName, number> = { cinema: 1, hall: 1, street: 1 };
   const followers = new Map<object, { materials: Material[]; room: RoomName | null }>();
@@ -111,6 +126,8 @@ export function bounce(scene: Scene, rooms: RoomCapture[]): Bounce {
     const cube = cubes.get(room)!;
     for (const m of mats) if (m instanceof PBRMaterial) { m.reflectionTexture = cube; m.environmentIntensity = levels[room]; }
   };
+
+  for (const room of rooms) apply(materials.get(room.name)!, room.name);
 
   /** Draws `room` into a new probe from its middle, lit as at full, and makes the filtered cube its light. */
   const capture = async (room: RoomCapture): Promise<BaseTexture> => {
@@ -174,8 +191,9 @@ export function bounce(scene: Scene, rooms: RoomCapture[]): Bounce {
       for (const [name, cube] of next) cubes.set(name, cube);
       for (const room of rooms) apply(materials.get(room.name)!, room.name);
       for (const f of followers.values()) if (f.room) apply(f.materials, f.room);
-      for (const cube of old) cube.dispose();
+      for (const cube of old) if (cube !== black) cube.dispose();
     }
+    black.dispose();
     ready = true;
   })();
 
@@ -195,7 +213,7 @@ export function bounce(scene: Scene, rooms: RoomCapture[]): Bounce {
       const f = followers.get(key);
       if (f && f.room === room && !force) return false;
       followers.set(key, { materials: mats, room });
-      if (ready) apply(mats, room);
+      apply(mats, room); // the black cube until the rooms are captured: the shader it plays with
       return ready;
     },
     roomAt,

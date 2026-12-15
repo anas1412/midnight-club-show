@@ -194,6 +194,13 @@ export async function buildHouse(scene: Scene, quality: Quality): Promise<House>
   // Each room captured from its middle at eye height, with the house lights up, seeing the whole
   // house: the other room's light down or up the stairwell is in its bounce.
   const whole = [...cinemaMeshes, ...hallMeshes];
+  // The pier glass hangs on the hall's wall, below the cinema's floor: it shows the hall, the street
+  // through the front door, and whoever stands in them, never the room upstairs. A mesh it may draw
+  // is compiled again for it (the reflected camera and its clip plane are shader defines: measured,
+  // 36 of the house's 156 PBR shaders while it drew the whole scene), so the cinema is left out.
+  const upstairs = new Set<AbstractMesh>(cinemaMeshes);
+  const glass = hall.mirror.glass;
+  hall.mirror.reflection.renderListPredicate = (m: AbstractMesh) => m !== glass && !upstairs.has(m);
   const at = (eye: Vector3) => () => air.update({ eye, doorOpen: 0, showLevel: 0 });
   const cinemaEye = new Vector3(0, UP + 1.6, 0), hallEye = new Vector3((HALL.x0 + HALL.x1) / 2, 1.6, (HALL.z0 + HALL.z1) / 2);
   // The street is captured from the middle of the garden path at eye height, the door shut, seeing
