@@ -124,6 +124,11 @@ Files: `src/net/*`, `api/`, a new `server/` for signalling. None of it touches t
   - **Host tab closed:** the guests noticed the silence, guest 1 held the room's name 389 ms later, and guest 2 was back as itself 1.2 s after that.
   - **Broker killed hard and replaced** with an empty one (processes stopped, local state deleted): the room carried on with no interruption, re-registered its names on the new broker, and a new tab joined it.
   - Real PeerJS clients stayed registered past the 75 s limit, so the heartbeat auto-response keeps them alive.
+- **Deployed (2026-12-15):** https://midnight-movie-club-signal.anas-bassoumi.workers.dev, version `b5869b83`.
+  - `/health` answers 200 in 0.47 s. Another origin gets 403.
+  - `check.mjs` with the site's origin: all 11 checks pass.
+  - `--sweep`: a silent name was let go after 100.8 s, and a heartbeating one was kept.
+  - Not yet tried with real browsers on the live site: the game uses the Worker only after this branch reaches `main`.
 - **Real browsers, against the first Node version** (`peer` 1.0.2, since replaced; the client code is the same): four tabs, same setup.
   - **Guest drop:** the guest's WebRTC link was closed with `RTCPeerConnection.close()`. The guest was back as the same guest (1) 46 ms later, on a new peer id, hearing the others' positions again. The host saw it leave for 44 ms.
   - **Broker killed mid-room:** positions kept flowing and the host's line read `lost`. After a restart the host had its room name back within 515 ms, and a fourth tab joined.
@@ -135,38 +140,22 @@ Files: `src/net/*`, `api/`, a new `server/` for signalling. None of it touches t
 - **Not verified:**
   - Two separate machines, mobile, and real sleep. "Sleep" was simulated in the unit tests by pausing a browser's timers and cutting its network.
   - The public broker's own name-expiry time.
-  - The Worker running on Cloudflare: nothing was deployed, so everything above ran on local `wrangler dev`.
   - Whether the Workers Free plan asks for a card. No Cloudflare page I read says either way: the [Workers pricing page](https://developers.cloudflare.com/workers/platform/pricing/) says only "By default, users have access to the Workers Free plan", and the sign-up page wasn't read. That SQLite-backed Durable Objects are on the free plan *is* stated: "Workers Free plan: Only Durable Objects with SQLite storage backend are available" ([Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/); [changelog, 2025-04-07](https://developers.cloudflare.com/changelog/2025-04-07-durable-objects-free-tier/)).
   - Fallback against the Worker version: not rerun, since the client's fallback code is unchanged since it passed against the Node version.
 
-#### What you must do
+#### Deploy status
 
-Nothing has been logged into, created or deployed. From the repository root, in PowerShell:
+Done on 2026-12-15, with your go-ahead:
+- `npx wrangler login` (you)
+- `npx wrangler deploy` from `server/`
+- `VITE_PEER_SERVER=https://midnight-movie-club-signal.anas-bassoumi.workers.dev/` added for Vercel **Production** with `vercel env add`
 
-1. **Install and sign in** (opens a Cloudflare sign-in page; use the account that holds the TURN key):
-   ```powershell
-   npm --prefix server ci
-   ```
-   ```powershell
-   cd server; npx wrangler login
-   ```
-2. **Deploy** (still in `server/`). It prints the Worker's address, `https://midnight-movie-club-signal.<your-subdomain>.workers.dev`. If Cloudflare asks for a workers.dev subdomain first, pick one.
-   ```powershell
-   npx wrangler deploy
-   ```
-3. **Check it** (replace `<address>`): `{"ok":true}` from the first, and all 11 checks passing from the second.
-   ```powershell
-   curl.exe https://<address>/health
-   ```
-   ```powershell
-   node check.mjs https://<address> --origin=https://midnight-movie-club.vercel.app
-   ```
-4. **Origins:** if the game is served from anywhere other than https://midnight-movie-club.vercel.app, add those origins to `ALLOWED_ORIGINS` in `server/wrangler.jsonc` and deploy again. Vercel preview URLs are not listed, so previews fall back to the public broker.
-5. **Point the game at it** (from the repository root; it asks for the value, `https://<address>/`). Vite builds the value in at build time, so it takes effect on the next deploy of `main`:
-   ```powershell
-   vercel env add VITE_PEER_SERVER production
-   ```
-6. After that deploy, play a room on the site and check `game.session.brokerName` in the console: it should be `'own'`.
+Still to do:
+1. **Merge this branch into `main`,** after the gameplay tests (1a) pass on it. The next production build picks up `VITE_PEER_SERVER`; until then the live site keeps using the public broker.
+2. **Check it on the live site:** play a room and check `game.session.brokerName` in the console: it should be `'own'`.
+3. **Origins:** if the game is served from anywhere other than https://midnight-movie-club.vercel.app, add those origins to `ALLOWED_ORIGINS` in `server/wrangler.jsonc` and run `npx wrangler deploy` again from `server/`. Vercel preview URLs are not listed, and `VITE_PEER_SERVER` is not set for Preview, so previews use the public broker.
+
+To redeploy the Worker later, from `server/`: `npm ci`, `npx wrangler deploy`, then `node check.mjs https://midnight-movie-club-signal.anas-bassoumi.workers.dev --origin=https://midnight-movie-club.vercel.app`.
 
 #### For the two-browser tests (1a)
 
