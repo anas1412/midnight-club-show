@@ -137,7 +137,10 @@ if (!(walkerId in SPECIES)) throw new Error(`No species ${walkerId}: ${Object.ke
 const standerId: SpeciesId = walkerId === 'fox' ? 'rat' : 'fox';
 const tailor = (species: SpeciesId, garments = SPECIES[species]().outfit.garments) => workshop.make({ species, garments, cell: QUALITY.bodyCell });
 const walkerCut = tailor(walkerId, walkerOutfit.garments), standerCut = tailor(standerId);
-const house = await buildHouse(scene, QUALITY);
+// The bounce is baked (babylon/public/bounce/*.env, loaded below); ?bake=1 captures it
+// here under the dev server, which writes the files (vite.babylon.config.ts).
+const baking = params.get('bake') === '1';
+const house = await buildHouse(scene, QUALITY, baking ? { kind: 'bake' } : { kind: 'baked', url: (room) => `${import.meta.env.BASE_URL}bounce/${room}.env` });
 curtain.progress(0.35, 'Dressing the guests');
 // Each guest its own materials (on the house's textures): it carries the light of the room it is in (world/bounce.ts).
 // `let`: the mirror changes who the player is (player/dressing.ts, become() below).
@@ -702,15 +705,26 @@ async function mirrorReady(): Promise<void> {
   house.atmosphere.update({ eye: house.hall.mirror.glass.getAbsolutePosition(), doorOpen: 1, showLevel: 0 });
   while (!reflection.isReadyForRendering()) await new Promise((r) => setTimeout(r, 16));
 }
+// The baked bounce first: every shader below is compiled once, with its room's light.
+if (!baking) { curtain.progress(0.5, 'Catching the light'); await house.bounce.ready; }
 curtain.progress(0.6, 'Dressing for every room');
 await dressForEveryRoom([walker, stander]);
 engine.runRenderLoop(() => scene.render());
 log('Render loop started; waiting for the scene to be ready');
 await scene.whenReadyAsync();
-curtain.progress(0.7, 'Catching the light');
+curtain.progress(0.7, 'Lighting the house');
 await look?.ready;
 await house.bounce.ready;
-log('Bounce: each room captured and filtered');
+log('Bounce:', baking ? 'each room captured and filtered' : 'baked, loaded');
+if (house.bounce.baked) {
+  const files = await house.bounce.baked;
+  // Written to babylon/public/bounce/ by the dev server (vite.babylon.config.ts bounceBake).
+  for (const [room, b] of Object.entries(files)) {
+    const res = await fetch(`/__bake/${room}`, { method: 'POST', body: b });
+    if (!res.ok) throw new Error(`The ${room}'s bounce was not saved (${res.status}): bake under the dev server, npm run babylon`);
+  }
+  log('Bounce baked:', Object.entries(files).map(([room, b]) => `${room} ${Math.round(b.byteLength / 1024)} KB`).join(', '));
+}
 curtain.progress(0.85, 'Warming the projector');
 // Frozen only now: a PBR material frozen before the environment is set keeps its first shader.
 house.freeze();

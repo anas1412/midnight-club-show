@@ -13,7 +13,7 @@ import { HALL, UP } from '../../src/world/layout';
 import { FRONT, GATE_Z } from '../../src/world/street';
 import { Shapes, data, euler, type PartData } from '../render/geometry';
 import { createMaterials, surfaces, type Materials, type Surfaces } from '../render/materials';
-import { bounce, type Bounce, type RoomName } from './bounce';
+import { bounce, type Bounce, type RoomName, type BounceSource } from './bounce';
 import { doorway, type Doorway } from './door';
 import { buildExterior, type Exterior } from './exterior';
 import { frontDoor, type FrontDoor } from './fixtures';
@@ -118,7 +118,7 @@ function forgetAreaLights(meshes: AbstractMesh[]): void {
   }
 }
 
-export async function buildHouse(scene: Scene, quality: Quality): Promise<House> {
+export async function buildHouse(scene: Scene, quality: Quality, bounceFrom: BounceSource): Promise<House> {
   // The worker's baked textures are not used: the surfaces are drawn on the GPU (render/textures.ts).
   // Each room its own materials (sharing the textures), so each can be lit by its own bounce.
   const tex = surfaces(scene);
@@ -212,7 +212,7 @@ export async function buildHouse(scene: Scene, quality: Quality): Promise<House>
     { name: 'cinema', at: cinemaEye, meshes: cinemaMeshes, seen: whole, light: at(cinemaEye), level: () => room.fittings.level },
     { name: 'hall', at: hallEye, meshes: hallMeshes, seen: whole, light: at(hallEye), level: () => hall.lantern.level },
     { name: 'street', at: streetEye, meshes: streetMeshes, seen: [...streetMeshes, ...meshesOf(door.object)], light: at(streetEye), level: () => 1 },
-  ]);
+  ], bounceFrom);
   for (const gen of lights.shadows) for (const m of casters) gen.addShadowCaster(m, false);
 
   const engine = scene.getEngine();

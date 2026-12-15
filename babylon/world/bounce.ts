@@ -14,7 +14,7 @@
 //   afterwards follows the lights that made it, on each room's own materials (update()).
 // - Guests carry the cube of the room they stand in (follow()).
 import {
-  BaseTexture, Constants, HDRFiltering, PBRMaterial, RawCubeTexture, ReflectionProbe, Texture, type AbstractMesh, type Material, type Scene, type Vector3,
+  BaseTexture, Constants, CreateEnvTextureAsync, CubeTexture, HDRFiltering, PBRMaterial, RawCubeTexture, ReflectionProbe, Texture, type AbstractMesh, type Material, type Scene, type Vector3,
 } from '@babylonjs/core';
 import { DOORWAY, STAIRS } from '../../src/world/layout';
 import { INNER } from '../../src/world/street';
@@ -41,9 +41,18 @@ export interface RoomCapture {
   level(): number;
 }
 
+/**
+ * Where each room's bounce comes from. 'baked': the house's own .env files (babylon/public/bounce/,
+ * written by the dev server: npm run babylon, then ?bake=1), loaded before anything is compiled. 'bake': captured and
+ * filtered here, as those files are made; `baked` then holds each room's .env.
+ */
+export type BounceSource = { kind: 'baked'; url: (room: RoomName) => string } | { kind: 'bake' };
+
 export interface Bounce {
-  /** Resolves once every room is captured and filtered, and its materials use it. */
+  /** Resolves once every room has its bounce and its materials use it. */
   ready: Promise<void>;
+  /** When baking: each room's bounce as a Babylon .env file, once captured. */
+  baked: Promise<Record<RoomName, ArrayBuffer>> | null;
   /**
    * Brightens or dims each room's bounce with the lights that make it, as they are now against their
    * capture, on that room's materials and on those that follow it. Call every frame, after the
@@ -89,7 +98,8 @@ const STREET_Z = INNER + DOORWAY.depth / 2;
 /** The room a point is in: out past the middle of the front door's wall is the street; up the stairs past the landing is the cinema. */
 const roomAt = (p: Vector3): RoomName => (p.z > STREET_Z ? 'street' : p.y > LANDING ? 'cinema' : 'hall');
 
-export function bounce(scene: Scene, rooms: RoomCapture[]): Bounce {
+export function bounce(scene: Scene, rooms: RoomCapture[], source: BounceSource): Bounce {
+  const baking = source.kind === 'bake';
   const engine = scene.getEngine();
   const materials = new Map<RoomName, Set<PBRMaterial>>(rooms.map((r) => [r.name, pbrOf(r.meshes)]));
   const shared = rooms.flatMap((r, i) => rooms.slice(i + 1).flatMap((o) => [...materials.get(r.name)!].filter((m) => materials.get(o.name)!.has(m))));
@@ -111,7 +121,7 @@ export function bounce(scene: Scene, rooms: RoomCapture[]): Bounce {
   // 74 shaders built on stepping inside).
   black.invertZ = scene.useRightHandedSystem;
   /** Each room's light: the filtered cube, as a plain texture (see capture()); black until captured. */
-  const cubes = new Map<RoomName, BaseTexture>(rooms.map((r) => [r.name, black]));
+  const cubes = new Map<RoomName, BaseTexture>(baking ? rooms.map((r) => [r.name, black]) : []);
   /** Each room's light level when it was captured. */
   const base: Record<RoomName, number> = { cinema: 1, hall: 1, street: 1 };
   const followers = new Map<object, { materials: Material[]; room: RoomName | null }>();
@@ -123,7 +133,8 @@ export function bounce(scene: Scene, rooms: RoomCapture[]): Bounce {
   // is written only when a room's lights move (measured, Phase 0: written every frame, under a lamp
   // flicker, it cost 11 ms of CPU a frame).
   const apply = (mats: Iterable<Material>, room: RoomName): void => {
-    const cube = cubes.get(room)!;
+    const cube = cubes.get(room);
+    if (!cube) return; // not loaded yet: the load gives every follower its room's cube
     for (const m of mats) if (m instanceof PBRMaterial) { m.reflectionTexture = cube; m.environmentIntensity = levels[room]; }
   };
 
@@ -179,7 +190,30 @@ export function bounce(scene: Scene, rooms: RoomCapture[]): Bounce {
     return cube;
   };
 
-  const done = (async () => {
+  /**
+   * The baked bounce: each room's .env, a prefiltered cube with its irradiance, as the capture made
+   * it. Turned as the probe's cube was (invertZ in a right-handed scene), which a material's shader
+   * carries as a define. Loaded before the game compiles a shader, so each is compiled once, lit.
+   */
+  const load = (room: RoomName, url: string): Promise<BaseTexture> => new Promise((done, fail) => {
+    const cube: CubeTexture = new CubeTexture(url, scene, {
+      prefiltered: true, forcedExtension: '.env',
+      onLoad: () => done(cube),
+      onError: (message) => fail(new Error(`The bounce of the ${room} did not load (${url}): ${message ?? 'no reason given'}. Bake it: npm run babylon, then open the page with ?bake=1`)),
+    });
+    cube.name = `bounce:${room}`;
+    cube.gammaSpace = false;
+    cube.invertZ = scene.useRightHandedSystem;
+  });
+
+  const done = source.kind === 'baked' ? (async () => {
+    const loaded = await Promise.all(rooms.map(async (r) => [r.name, await load(r.name, source.url(r.name))] as const));
+    for (const [name, cube] of loaded) cubes.set(name, cube);
+    for (const room of rooms) apply(materials.get(room.name)!, room.name);
+    for (const f of followers.values()) if (f.room) apply(f.materials, f.room);
+    black.dispose();
+    ready = true;
+  })() : (async () => {
     // BOUNCES rounds. A probe is never drawn while its own cube is sampled: each round draws new
     // probes. One room at a time: each capture sets the lights its own way.
     for (let round = 0; round < BOUNCES; round++) {
@@ -199,6 +233,13 @@ export function bounce(scene: Scene, rooms: RoomCapture[]): Bounce {
 
   return {
     ready: done,
+    // Each room baked at its lights' full level (capture() turns them up), which `base` keeps as 1.
+    baked: baking ? done.then(async () => {
+      for (const room of rooms) if (base[room.name] !== 1) throw new Error(`The ${room.name} was captured at level ${base[room.name]}, not at full: its bake would be dimmed`);
+      const out = {} as Record<RoomName, ArrayBuffer>;
+      for (const room of rooms) out[room.name] = await CreateEnvTextureAsync(cubes.get(room.name)!);
+      return out;
+    }) : null,
     update() {
       if (!ready) return;
       for (const room of rooms) {
