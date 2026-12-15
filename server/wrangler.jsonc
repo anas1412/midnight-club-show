@@ -1,0 +1,18 @@
+// Cloudflare Worker for the signalling broker. Deployed from this folder with `npx wrangler deploy`
+// (see docs/BABYLON_PLAN.md, "Phase 1b results"). Locally: `npx wrangler dev --port 9000`.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "midnight-movie-club-signal",
+  "main": "worker.js",
+  // On or after 2026-04-07 the runtime answers a client's close frame by itself.
+  "compatibility_date": "2026-11-01",
+  "durable_objects": {
+    "bindings": [{ "name": "BROKER", "class_name": "Broker" }]
+  },
+  // SQLite-backed: the only kind of Durable Object on the Workers Free plan.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Broker"] }],
+  "vars": {
+    // Pages allowed to use this broker, comma-separated. Empty: any origin, for local use only.
+    "ALLOWED_ORIGINS": "https://midnight-movie-club.vercel.app"
+  }
+}

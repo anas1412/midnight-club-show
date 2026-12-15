@@ -16,7 +16,7 @@ export interface Broker {
 
 export const PUBLIC: Broker = { name: 'public', options: {}, probe: null };
 
-/** PeerJS's default key; our server keeps it (see `server/index.mjs`). */
+/** PeerJS's default key; our server keeps it (see `server/worker.js`). */
 const KEY = 'peerjs';
 
 /**

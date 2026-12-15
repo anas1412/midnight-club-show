@@ -41,7 +41,7 @@ export interface RejoinTimes {
 
 /**
  * A crashed host's name stays on the broker until the broker misses its heartbeats:
- * 75 s on our server (see `server/index.mjs`), unknown on PeerJS's public one. The
+ * 75 s on our broker (see `server/worker.js`), unknown on PeerJS's public one. The
  * deadline outlasts that with room to spare.
  */
 export const REJOIN: RejoinTimes = { turn: 8000, deadline: 120000, pause: 1500 };

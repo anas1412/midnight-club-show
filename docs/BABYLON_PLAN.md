@@ -73,10 +73,15 @@ Files: `src/net/*`, `api/`, a new `server/` for signalling. None of it touches t
 
 #### What changed
 
-- **Our own broker, `server/`:** PeerJS's `peer` 1.0.2 behind Express, with a `/health` endpoint.
-  - It accepts WebSocket and HTTP requests only from origins in `ALLOWED_ORIGINS`.
-  - `alive_timeout` is 75 s. A hidden tab with no WebRTC link can send its heartbeat as little as once a minute, so the timeout must be longer than that.
-  - Deploy files: `Dockerfile`, `fly.toml`. Run locally with `npm --prefix server ci`, then `npm run signal` (port 9000).
+- **Our own broker, `server/`:** a Cloudflare Worker with one SQLite-backed Durable Object (`worker.js`, `wrangler.jsonc`). It speaks the protocol of PeerJS's own server (`peer` 1.0.2, whose source it follows), so the PeerJS client is unchanged.
+  - **Why Cloudflare:** every host that stays awake for free wants a card (Fly.io, Koyeb, Northflank, Cloud Run's billing account). Render's free tier takes about a minute to wake. Cloudflare's Workers Free plan includes SQLite-backed Durable Objects, hibernating WebSockets wake in milliseconds, and the account already exists for the TURN relay.
+  - **Free limits:** 100,000 requests a day; incoming WebSocket messages count 20:1 ([pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)). Heartbeats are answered by the runtime's auto-response and don't wake the object. The docs don't say whether those count as requests: at worst a connected player costs about 864 a day, so about 115 players connected around the clock.
+  - **Origins:** WebSocket and HTTP requests are accepted only from origins in `ALLOWED_ORIGINS`.
+  - **Silent names:** closed after 75 s without a heartbeat, checked by an alarm every 30 s while anyone is connected. A hidden tab with no WebRTC link can send its heartbeat as little as once a minute, so the limit must be longer than that.
+  - **Two deliberate differences from `peer` 1.0.2:**
+    - An offer to a name nobody holds is answered "unavailable" at once, not after 5 s, and nothing is queued for absent names.
+    - A holder coming back with its own token while its old socket lingers is sent OPEN again.
+  - **Local:** `npm --prefix server ci`, then `npm run signal` (`wrangler dev` on 127.0.0.1:9000). `npm --prefix server run check` checks the protocol against a running broker; add `-- --sweep` for the two-minute silent-name check.
 - **Client broker choice, `src/net/broker.ts`:**
   - `VITE_PEER_SERVER` names our broker. The client checks it with `GET <server>/peerjs/id` (4 s timeout, answer kept for 20 s). If the variable is unset or the server doesn't answer, it uses PeerJS's public broker.
   - Anyone looking for a room checks every broker that answers, the room's own first. So a room opened on the public broker while ours was down is still found.
@@ -110,7 +115,16 @@ Files: `src/net/*`, `api/`, a new `server/` for signalling. None of it touches t
   - fallback to the public broker
 
   `tests/rejoin.test.ts` covers the line-order rules. Breaking the returning key or the error handling on purpose makes the matching tests fail.
-- **Real browsers:** four tabs of the built-in browser (Chromium) on the harness, Vite dev with `VITE_PEER_SERVER=http://127.0.0.1:9000/`, our server on :9000.
+- **Worker broker, `server/check.mjs` against `wrangler dev`:**
+  - All 11 protocol checks pass: health, id, OPEN, ID-TAKEN, offer and answer passed on with the sender filled in, EXPIRE for an absent name, heartbeat, holder returning with its token, name freed on close, and another site's origin refused (tested with an origin list set).
+  - `--sweep`: a silent socket was let go after 90.4 s, which is 75 s plus up to one 30 s sweep, and a heartbeating one was kept.
+  - A first sweep run failed, because I had started a second local instance on the same local database ("database is locked"). The clean rerun passed.
+- **Real browsers, against the Worker:** three and then four tabs of the built-in browser (Chromium) on the harness, Vite dev with `VITE_PEER_SERVER=http://127.0.0.1:9000/`, `wrangler dev` on :9000.
+  - **Guest drop:** back as the same guest (1) 1.8 s after its WebRTC link was closed, hearing both others.
+  - **Host tab closed:** the guests noticed the silence, guest 1 held the room's name 389 ms later, and guest 2 was back as itself 1.2 s after that.
+  - **Broker killed hard and replaced** with an empty one (processes stopped, local state deleted): the room carried on with no interruption, re-registered its names on the new broker, and a new tab joined it.
+  - Real PeerJS clients stayed registered past the 75 s limit, so the heartbeat auto-response keeps them alive.
+- **Real browsers, against the first Node version** (`peer` 1.0.2, since replaced; the client code is the same): four tabs, same setup.
   - **Guest drop:** the guest's WebRTC link was closed with `RTCPeerConnection.close()`. The guest was back as the same guest (1) 46 ms later, on a new peer id, hearing the others' positions again. The host saw it leave for 44 ms.
   - **Broker killed mid-room:** positions kept flowing and the host's line read `lost`. After a restart the host had its room name back within 515 ms, and a fourth tab joined.
   - **Host tab closed:**
@@ -121,18 +135,20 @@ Files: `src/net/*`, `api/`, a new `server/` for signalling. None of it touches t
 - **Not verified:**
   - Two separate machines, mobile, and real sleep. "Sleep" was simulated in the unit tests by pausing a browser's timers and cutting its network.
   - The public broker's own name-expiry time.
-  - `server/` running on Fly.io: nothing was deployed.
+  - The Worker running on Cloudflare: nothing was deployed, so everything above ran on local `wrangler dev`.
+  - Whether the Workers Free plan asks for a card: Cloudflare's docs don't say.
+  - Fallback against the Worker version: not rerun, since the client's fallback code is unchanged since it passed against the Node version.
 
 #### What you must do
 
-1. **Fly.io account:** create one at https://fly.io and add a card. Without a card the trial stops machines after 5 minutes. One `shared-cpu-1x` 256 MB machine running all the time costs $2.19/month, which the Free plan's $5 monthly usage covers.
-2. **Install flyctl, then from `server/`:**
-   - Set `app` and `primary_region` in `fly.toml`. It says `cdg` (Paris); use the region nearest your players.
-   - Run `fly launch --no-deploy --copy-config`, then `fly deploy`. `fly launch` has been reported to rewrite parts of an existing `fly.toml`, so check `git diff server/fly.toml` before deploying.
-   - Check `https://<app>.fly.dev/health`.
-3. **Origins:** if the game is served from anywhere other than https://midnight-movie-club.vercel.app, add those origins to `ALLOWED_ORIGINS` in `fly.toml`. Vercel preview URLs are not listed, so previews fall back to the public broker.
-4. **Vercel:** set the environment variable `VITE_PEER_SERVER=https://<app>.fly.dev/` for Production (and Preview if you add those origins), then redeploy. Vite builds the value in at build time.
-5. Play a room on the deployed site and check `game.session.brokerName === 'own'` in the console.
+1. **Cloudflare login:** in `server/`, run `npm ci`, then `npx wrangler login`. It opens a Cloudflare sign-in page in your browser; use the account that holds the TURN key.
+2. **Deploy:** `npm run deploy` in `server/`. It prints the Worker's address, `https://midnight-movie-club-signal.<your-subdomain>.workers.dev`. If Cloudflare asks for a workers.dev subdomain first, pick one.
+3. **Check it:**
+   - `curl https://<address>/health` should answer `{"ok":true}`.
+   - `npm run check -- https://<address> --origin=https://midnight-movie-club.vercel.app` should report all 11 checks passing, the origin refusal included.
+4. **Origins:** if the game is served from anywhere other than https://midnight-movie-club.vercel.app, add those origins to `ALLOWED_ORIGINS` in `wrangler.jsonc` and deploy again. Vercel preview URLs are not listed, so previews fall back to the public broker.
+5. **Vercel:** set the environment variable `VITE_PEER_SERVER=https://<address>/` for Production (and Preview if you add those origins), then redeploy. Vite builds the value in at build time.
+6. Play a room on the deployed site and check `game.session.brokerName === 'own'` in the console.
 
 #### For the two-browser tests (1a)
 
