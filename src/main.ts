@@ -34,6 +34,7 @@ import type { MenuActions, MenuStep } from './ui/menu';
 import type { PropName } from './world/hall';
 import './ui/hud.css';
 import { buildExterior, STREET } from './world/exterior';
+import { ARRIVE, ARRIVE_SECONDS, backFor, DOOR_SHOT, GUEST_SHOT, INSIDE_DOOR, type Framing } from './world/street';
 import { boxAt, PANELLING, type Box } from './world/colliders';
 import { buildHall, HALL_BOUNDS, PROPS } from './world/hall';
 import { DOOR, HALL, LAYOUT, MIRROR, PORCH, STAIR_PATH, STAIRS, UP } from './world/layout';
@@ -116,27 +117,19 @@ resize();
 // ---------------------------------------------------------------------------------------------
 
 const FRONT = STREET.front;
-const HALF_FOV = Math.tan((52 * Math.PI) / 360);
 /** A camera position and the point it looks at. */
 interface Shot { from: Vector3; at: Vector3 }
-/** Far enough back that a `w` by `h` metre stretch of the house front fills the view, whatever the window's shape. */
-const backFor = (w: number, h: number): number => Math.max(h / 2 / HALF_FOV, w / 2 / (HALF_FOV * camera.aspect));
-const shotAtDoor = (out: Shot): Shot => {
-  // The door and the name plate beside it, with a margin round both.
-  const back = backFor(3.6, 2.3);
-  out.from.set(-0.3, 1.3, FRONT + back);
-  out.at.set(-0.36, 1.18, FRONT);
+/** A framing of the house front (world/street.ts), for the window's shape now. */
+const framing = (f: Framing, out: Shot): Shot => {
+  const back = backFor(f, (LENS.fov * Math.PI) / 180, camera.aspect) + f.extra;
+  out.from.set(f.from.x, f.from.y, FRONT + back);
+  out.at.set(f.at.x, f.at.y, f.at.z);
   return out;
 };
-const shotOfGuest = (out: Shot): Shot => {
-  // The name plate, the door and the guest beside it, all in.
-  const back = backFor(3.3, 2.2);
-  out.from.set(0.0, 1.3, FRONT + back + 0.3);
-  out.at.set(0.05, 1.15, FRONT + 0.2);
-  return out;
-};
+const shotAtDoor = (out: Shot): Shot => framing(DOOR_SHOT, out);
+const shotOfGuest = (out: Shot): Shot => framing(GUEST_SHOT, out);
 /** On arrival: out on the pavement by the gate, looking up at the house. */
-const ARRIVE: Shot = { from: new Vector3(0.8, 1.75, STREET.gate.z + 4.2), at: new Vector3(-0.1, 3.0, FRONT) };
+const ARRIVE_SHOT: Shot = { from: new Vector3(ARRIVE.from.x, ARRIVE.from.y, ARRIVE.from.z), at: new Vector3(ARRIVE.at.x, ARRIVE.at.y, ARRIVE.at.z) };
 const shot: Shot = { from: new Vector3(), at: new Vector3() }, wanted: Shot = { from: new Vector3(), at: new Vector3() };
 let arrival = 0, shotReady = false;
 const lookAt = new Vector3();
@@ -147,10 +140,10 @@ const streetCamera = (dt: number, time: number): void => {
   const k = damp(2.2, dt);
   shot.from.lerp(wanted.from, k);
   shot.at.lerp(wanted.at, k);
-  arrival = Math.min(1, arrival + dt / 6.5);
+  arrival = Math.min(1, arrival + dt / ARRIVE_SECONDS);
   const a = smoothstep(0, 1, arrival);
-  camera.position.lerpVectors(ARRIVE.from, shot.from, a);
-  lookAt.lerpVectors(ARRIVE.at, shot.at, a);
+  camera.position.lerpVectors(ARRIVE_SHOT.from, shot.from, a);
+  lookAt.lerpVectors(ARRIVE_SHOT.at, shot.at, a);
   camera.position.x += Math.sin(time * 0.21) * 0.05;
   camera.position.y += Math.sin(time * 0.17 + 1) * 0.025;
   camera.lookAt(lookAt);
@@ -512,8 +505,6 @@ interface Walk {
 }
 let walk: Walk | null = null;
 const camAhead = new Vector3(), camBehind = new Vector3(), headAt = new Vector3(), fromPos = new Vector3(), chase = new Vector3(), fromQ = new Quaternion(), toQ = new Quaternion();
-/** Where a guest walking in stops: inside the door, on the hall's runner, clear of the door's swing. */
-const INSIDE_DOOR = { x: 0.3, z: INNER - 1.75 };
 const startWalk = (way: Way, path: Point[], then?: () => void): void => {
   walk = { way, t: 0, path, covered: 0, speed: 0, yaw: player.character.group.rotation.y, y: path[0].y ?? 0, cameraT: 0, arrived: 0, then };
 };
@@ -697,7 +688,7 @@ const startUsing = (name: PropName): void => {
   face.getWorldPosition(propShot.at);
   const out = new Vector3(0, 0, 1).transformDirection(face.matrixWorld);
   const span = 0.75 * face.scale.x;
-  propShot.from.copy(propShot.at).addScaledVector(out, Math.max(0.6, backFor(span * 2.1, span * 1.8)));
+  propShot.from.copy(propShot.at).addScaledVector(out, Math.max(0.6, backFor({ w: span * 2.1, h: span * 1.8 }, (LENS.fov * Math.PI) / 180, camera.aspect)));
   input.unlock();
 };
 const stopUsing = (): void => {

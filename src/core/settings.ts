@@ -1,3 +1,4 @@
+import type { Outfit } from '../characters/anatomy/types';
 import type { Layout } from './keyboard-layout';
 
 export type QualityLevel = 'low' | 'medium' | 'high';
@@ -18,12 +19,14 @@ export interface Settings {
   taught: boolean;
   /** The guest last chosen at the mirror, by name: who waits at the door next time. */
   guest: string;
+  /** What that guest last wore, chosen at the mirror (garment and accessory names); null: the guest's own clothes. */
+  outfit: Outfit | null;
 }
 
 const KEY = 'midnight-movie-club.settings.v1';
 /** Where settings were kept before the game was renamed; read once, so nobody loses theirs. */
 const OLD_KEY = 'midnight-club-show.settings.v1';
-const DEFAULTS: Settings = { quality: 'medium', layout: 'auto', music: true, volume: 0.7, muted: false, voices: {}, stepped: false, taught: false, guest: '' };
+const DEFAULTS: Settings = { quality: 'medium', layout: 'auto', music: true, volume: 0.7, muted: false, voices: {}, stepped: false, taught: false, guest: '', outfit: null };
 
 export function loadSettings(): Settings {
   try {

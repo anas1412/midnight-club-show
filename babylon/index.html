@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Babylon build: Babylon.js cinema</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+    /* Over the television's player and the theatre: they show through where the canvas is left clear. */
+    #view { width: 100%; height: 100%; display: block; touch-action: none; position: relative; z-index: 2; }
+    /* The television's picture (show/tube.ts): behind the canvas, seen through the window in the set's screen. */
+    .tube { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; display: none; }
+    .tube.on { display: block; }
+    .tube iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; }
+    /* Watching (show/lean.ts): the shared picture itself, behind the canvas cleared to nothing; the HUD stays drawn over it. */
+    .theatre { position: fixed; inset: 0; z-index: 1; background: #000; display: none; pointer-events: none; }
+    .theatre.on { display: block; }
+    .theatre > * { width: 100%; height: 100%; object-fit: contain; display: block; }
+    #hud { z-index: 3; position: fixed; top: 8px; right: 8px; color: #eee; font: 12px/1.4 monospace; white-space: pre; background: rgba(0,0,0,.55); padding: 6px 8px; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="hud">loading…</div>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

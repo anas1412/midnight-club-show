@@ -1,5 +1,5 @@
 // What a character is doing this frame, free of any engine. Both builds' animators read it
-// (src/characters/animator.ts, spike/characters/animator.ts).
+// (src/characters/animator.ts, babylon/characters/animator.ts).
 
 /** What the character is doing this frame. */
 export interface Motion {

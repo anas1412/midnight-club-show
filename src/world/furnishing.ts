@@ -1,5 +1,5 @@
 // Furniture's plain data, free of any engine: footprints, seats and the house's palette. Both builds
-// read it (src/world/prop.ts, spike/world/kit.ts).
+// read it (src/world/prop.ts, babylon/world/kit.ts).
 
 /** A collision footprint in the prop's own space. */
 export interface LocalBox { x: number; z: number; w: number; d: number; h: number }

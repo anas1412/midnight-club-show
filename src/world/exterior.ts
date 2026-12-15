@@ -7,49 +7,18 @@ import { seeded } from '../core/math';
 import { add, rbox, turned, worldUV } from '../render/geometry';
 import type { Materials } from '../render/materials/library';
 import { mergeStatic } from '../render/merge';
-import { DOORWAY, FACADE, WALL } from './layout';
+import { DOORWAY } from './layout';
 import { PALETTE } from './prop';
 import { paintSky } from './props/outside';
+import { drawLitWindow, drawNamePlate } from './street-paint';
+import { BACK, DEPTH, EAVES, FRONT, GATE_Z, GROUND, HALF, RIDGE, STREET, wallPieces, type Rect } from './street';
 
-/** The room's inside face of the door wall, and the street face of the brick front laid against it. */
-const INNER = 4, BACK = INNER + WALL, FRONT = BACK + FACADE;
-/** The house: its width either side of the door, and the heights of its ground, eaves and ridge. */
-const HALF = 5.3, GROUND = -0.34, EAVES = 6.6, RIDGE = 9.4, DEPTH = 4.3;
-/** The garden's front wall, where the pavement starts. */
-const GATE_Z = 11.2;
-
-/** Where the street's things stand, for the camera to frame. */
-export const STREET = {
-  /** The name plate's middle, on the wall left of the door. */
-  plate: { x: -1.12, y: 1.45, z: FRONT },
-  front: FRONT,
-  ground: GROUND,
-  /** The garden gate, out on the pavement. */
-  gate: { x: 0, z: GATE_Z },
-};
+// The street's plain data and the wall arithmetic live in street.ts, free of three.js; re-exported here unchanged.
+export { STREET, wallPieces } from './street';
 
 export interface Exterior {
   group: Group;
   show(shown: boolean): void;
-}
-
-interface Rect { x0: number; x1: number; y0: number; y1: number }
-
-/** The parts of a wall left once `holes` are cut out of it: strips between the holes' edges, each split round the holes in it. */
-export function wallPieces(wall: Rect, holes: Rect[]): Rect[] {
-  const xs = [...new Set([wall.x0, wall.x1, ...holes.flatMap((h) => [h.x0, h.x1])])].filter((x) => x >= wall.x0 && x <= wall.x1).sort((a, b) => a - b);
-  const out: Rect[] = [];
-  for (let i = 0; i + 1 < xs.length; i++) {
-    const x0 = xs[i], x1 = xs[i + 1], mid = (x0 + x1) / 2;
-    const cuts = holes.filter((h) => h.x0 < mid && h.x1 > mid).sort((a, b) => a.y0 - b.y0);
-    let y = wall.y0;
-    for (const h of cuts) {
-      if (h.y0 > y) out.push({ x0, x1, y0: y, y1: h.y0 });
-      y = Math.max(y, h.y1);
-    }
-    if (y < wall.y1) out.push({ x0, x1, y0: y, y1: wall.y1 });
-  }
-  return out;
 }
 
 /** A box from corner to corner in world space, its texture laid by world position so brick courses run on across pieces. */
@@ -58,57 +27,11 @@ function block(parent: Group, mat: Material, x0: number, x1: number, y0: number,
   return add(parent, worldUV(geo), mat, { cast });
 }
 
-/** A window lit from inside with its curtains drawn: warm light through cloth, the sash bars dark against it. */
-function paintLitWindow(seed: number): CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128; c.height = 192;
-  const g = c.getContext('2d')!, r = seeded(seed);
-  const light = g.createRadialGradient(64, 70, 10, 64, 90, 140);
-  light.addColorStop(0, '#ffd9a0'); light.addColorStop(0.5, '#f0a55a'); light.addColorStop(1, '#8a4a22');
-  g.fillStyle = light; g.fillRect(0, 0, 128, 192);
-  // Two curtains drawn nearly shut, folds catching the lamp behind them; a brighter gap between.
-  for (const side of [0, 1]) {
-    const x0 = side ? 68 : 0, w = 60;
-    for (let i = 0; i < 9; i++) {
-      const x = x0 + (i / 9) * w, shade = 0.55 + r() * 0.3;
-      g.fillStyle = `rgba(90,30,18,${shade * 0.55})`;
-      g.fillRect(x, 0, w / 18, 192);
-    }
-  }
-  g.fillStyle = 'rgba(255,236,190,.55)'; g.fillRect(60, 0, 8, 192);
-  return finish(c);
-}
+/** A window lit from inside with its curtains drawn (street-paint.ts). */
+const paintLitWindow = (seed: number): CanvasTexture => finish(drawLitWindow(seed));
 
-/** The house name on enamel: what the club is called, and when to come. */
-function paintNamePlate(): CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 768; c.height = 512;
-  const g = c.getContext('2d')!;
-  const enamel = g.createLinearGradient(0, 0, 0, 512);
-  enamel.addColorStop(0, '#173a2c'); enamel.addColorStop(1, '#0c2219');
-  g.fillStyle = '#b8923f'; g.fillRect(0, 0, 768, 512);
-  g.fillStyle = enamel; g.fillRect(14, 14, 740, 484);
-  g.strokeStyle = '#d9b25a'; g.lineWidth = 4; g.strokeRect(34, 34, 700, 444);
-  g.lineWidth = 1.5; g.strokeRect(46, 46, 676, 420);
-  for (const [x, y] of [[30, 30], [738, 30], [30, 482], [738, 482]]) {
-    g.fillStyle = '#e6c878'; g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill();
-    g.strokeStyle = '#6b5220'; g.lineWidth = 2; g.beginPath(); g.moveTo(x - 6, y - 6); g.lineTo(x + 6, y + 6); g.stroke();
-  }
-  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-  const letters = (text: string, y: number, font: string, spacing: string): void => {
-    g.font = font;
-    (g as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = spacing;
-    g.fillStyle = '#05100b'; g.fillText(text, 384 + 2, y + 3);
-    g.fillStyle = '#e2bd62'; g.fillText(text, 384, y);
-  };
-  letters('MIDNIGHT', 190, '700 100px Georgia, serif', '8px');
-  letters('MOVIE CLUB', 306, '700 80px Georgia, serif', '6px');
-  g.strokeStyle = '#d9b25a'; g.lineWidth = 2;
-  g.beginPath(); g.moveTo(200, 352); g.lineTo(568, 352); g.stroke();
-  g.fillStyle = '#d9b25a'; g.beginPath(); g.moveTo(384, 344); g.lineTo(392, 352); g.lineTo(384, 360); g.lineTo(376, 352); g.fill();
-  letters('Doors open at midnight', 416, 'italic 400 40px Georgia, serif', '1px');
-  return finish(c);
-}
+/** The house name on enamel (street-paint.ts). */
+const paintNamePlate = (): CanvasTexture => finish(drawNamePlate());
 
 function finish(c: HTMLCanvasElement): CanvasTexture {
   const tex = new CanvasTexture(c);

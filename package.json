@@ -10,10 +10,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "deploy": "vercel deploy --prod --yes",
-    "spike": "vite --config vite.spike.config.ts --host 127.0.0.1",
-    "spike:build": "vite build --config vite.spike.config.ts",
-    "spike:preview": "vite preview --config vite.spike.config.ts --host 127.0.0.1",
-    "spike:typecheck": "tsc --noEmit -p spike"
+    "babylon": "vite --config vite.babylon.config.ts --host 127.0.0.1",
+    "babylon:build": "vite build --config vite.babylon.config.ts",
+    "babylon:preview": "vite preview --config vite.babylon.config.ts --host 127.0.0.1",
+    "babylon:typecheck": "tsc --noEmit -p babylon"
   },
   "dependencies": {
     "@babylonjs/core": "9.40.0",

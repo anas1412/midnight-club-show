@@ -78,6 +78,40 @@ Nothing else is rewritten until this passes.
 - **Pass:** the stairs walked with no hand-written code.
 - **Fail:** stay on three.js. Switch to its WebGPU renderer, add Rapier for collision, and carry out phases 1–5 on three.js instead.
 
+## Phase 0 results (2026-12-15)
+
+**Verdict: pass.** Babylon walks the stairs with no hand-written stair code. Fox and Rat go up and down with no jump over 1 cm, unsupported for 0 frames (Havok character controller, measured). The user dropped the CPU target from the gate. The spike is now **the Babylon build**: its folder is `babylon/` (`npm run babylon`, `babylon:build`).
+
+What the Babylon build has now:
+- **The house:** the hall, the stairs and the cinema, built natively. Native lighting: every light is a real fitting, leaving through its shade's openings at the bulb's candela. The screen is a RectAreaLight, with the LTC table served locally. Each room's bounce is a probe captured at load.
+- **The guests:** Fox and Rat. The other seven are being ported from shared, engine-free anatomy data.
+- **The UI and controls:** the HUD, the pause screen, plates and first-steps hints. Walking and the camera.
+- **A local screen share:** the share and show keys, with the cinema dimming to a quarter while the show runs.
+- **Imports:** no file in `babylon/` reaches three.js (66 files, checked by walking the import graph).
+
+### Still to port before three.js goes (the cut-over list)
+
+- **Multiplayer:** the session, the peer loader, remote guests walking, the invite link, room lock, the host's show for everyone.
+- **Screen share to others:** the share sent over the network.
+- **Voice:** voice chat, the mic key, talkers with real voices.
+- **Chat:** the chat box.
+- **TV:** the tube set, channels, turning channels.
+- **Sound:** the TV's loudness by distance, volume and mute, music.
+- **Street:** the exterior, the porch, the front door, the walk in from the street, the title screen.
+- **Seats:** sitting and standing up.
+- **Mirror:** changing guest and clothes at the mirror.
+- **Props:** the book and telephone flows.
+- **Lean-in:** watching the shared screen in true colour.
+- **Cut-over:** the root `index.html` loads `babylon/main.ts`. Delete the three.js-only `src/` files and the `three` dependency; keep the engine-free shared files (`src/core`, `src/net`, `src/show/share.ts`, `src/characters/anatomy`, layout data).
+
+### Known bugs, to fix later
+
+- The shared picture shows black on the screen, while its light (RectAreaLight tint) does reach the room. It happens with snapshot rendering on and off, so it's in the VideoTexture path, not the bundles.
+- The cinemaBack view (three's player spot) renders a blank frame, with CPU around 110 ms. Cause unverified.
+- The stairs are verified for Fox and Rat only. Check the other seven once they're ported.
+- WebGL2: the clustered lights need float blending. Unverified on WebGL2.
+- The shadowless bulbs and the screen light are kept out of the other room, so no direct light passes down the stairwell. The bounce does carry light between the rooms.
+
 ## Phase 1: groundwork (in parallel, before the port)
 
 These two don't depend on the engine. Run them at the same time as the spike, or right after it.

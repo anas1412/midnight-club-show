@@ -1,0 +1,223 @@
+// The game's house built natively in Babylon (no three.js): the hall, the stairs, the cinema and all
+// they hold, the front door, the screen and every light, set the way the game sets them with the
+// player up in the cinema and no film playing (src main.ts lightTheNight() and frame() with
+// indoors = upstairs = house = 1), as babylon/house.ts sets the three.js house before converting it.
+// The street outside (exterior.ts) is built too, with the front door at work (door.ts): the street,
+// the hall and the cinema each keep their own light, and each has its own bounce.
+import { atmosphere, type Atmosphere } from './atmosphere';
+import {
+  Constants, Vector3, WebGPUEngine, type AbstractMesh, type Light, type Material, type Mesh, type Node, type Scene, type ShadowGenerator, TransformNode,
+} from '@babylonjs/core';
+import type { Quality } from '../../src/render/quality';
+import { HALL, UP } from '../../src/world/layout';
+import { FRONT, GATE_Z } from '../../src/world/street';
+import { Shapes, data, euler, type PartData } from '../render/geometry';
+import { createMaterials, surfaces, type Materials, type Surfaces } from '../render/materials';
+import { bounce, type Bounce, type RoomName } from './bounce';
+import { doorway, type Doorway } from './door';
+import { buildExterior, type Exterior } from './exterior';
+import { frontDoor, type FrontDoor } from './fixtures';
+import { buildHall, type Hall } from './hall';
+import type { Kit } from './kit';
+import { houseLights, type HouseLights } from './lights';
+import { buildRoom, ROOM, type Room } from './room';
+import { SCREEN, showScreen, type ShowScreen } from './screen';
+
+export { HALL_BOUNDS, PHONE, PROPS } from './hall';
+export { ROOM } from './room';
+export { SCREEN } from './screen';
+export { STREET } from './exterior';
+
+
+export interface House {
+  mats: Materials;
+  /** The generated surfaces, shared by every material library (render/materials.ts surfaces()). */
+  textures: Surfaces;
+  /** Every mesh of the house: walls, furniture and fixtures, merged by material, and the parts that move or change. */
+  statics: AbstractMesh[];
+  /** Every light of the house, made now and kept. */
+  lights: Light[];
+  /** The lamps' shadow generators. Every caster of the house is already in them. */
+  shadows: ShadowGenerator[];
+  /** The house's shadow casters (already added to `shadows`; adding them again is harmless). */
+  casters: AbstractMesh[];
+  /**
+   * The meshes that move (door leaf, record, knobs, reels, screen picture, plate faces): under fast
+   * snapshot rendering, pass them to SnapshotRenderingHelper.updateMesh() when they have moved.
+   * The rest have frozen world matrices.
+   */
+  moving: AbstractMesh[];
+  screen: ShowScreen;
+  room: Room;
+  hall: Hall;
+  /** The street in front of the house, its lamps and the moon (exterior.ts). */
+  street: Exterior;
+  door: FrontDoor;
+  /** The front door at work: wanted open or shut, swung by a Babylon Animation (door.ts). Its progress is the Moment's doorOpen. */
+  doorway: Doorway;
+  houseLights: HouseLights;
+  /** How the house is lit this moment: call update() every frame. */
+  atmosphere: Atmosphere;
+  /** The light each room throws back on itself (bounce.ts): call update() every frame after atmosphere.update(). */
+  bounce: Bounce;
+  /**
+   * Puts something that moves about the house (a guest, a plate) in `room`'s light: that room's bounce
+   * on `materials`, and only that room's shadowless lights on `meshes`; on the street, out of the reach
+   * of the cinema's floor lamps too (see buildHouse()). A no-op when `key` is already
+   * there, unless its meshes or materials changed (`force`). Returns whether anything changed: a
+   * recorded snapshot must then be recorded again.
+   */
+  enter(key: object, meshes: AbstractMesh[], materials: Material[], room: RoomName, force?: boolean): boolean;
+  screenSize: typeof SCREEN;
+  /** The test scene.pick needs for the house's pick targets, which are unseen (default pick skips those): scene.pick(x, y, house.pickable). */
+  pickable(mesh: AbstractMesh): boolean;
+  /**
+   * Call once a frame after changing anything (screen.update(), a lamp's level, the TV): when a light
+   * or material changed since the last call, and the engine renders from a snapshot, the snapshot is
+   * recorded again, so the change is seen (a recorded draw keeps the uniforms it was recorded with).
+   */
+  sync(): void;
+  /**
+   * Freezes the materials that never change (Kit.still()). The house's PBR materials are never
+   * frozen: each binds scene.environmentIntensity, which the lighting moves (atmosphere.ts); measured,
+   * freezing them and forcing a rebind on each change cost more than leaving them be. Call once the
+   * lights and environment are final: a frozen material keeps the shader it was first built with.
+   */
+  freeze(): void;
+}
+
+/** Whether `node` or anything above it moves (is marked dynamic). */
+function moves(node: Node | null): boolean {
+  for (let n = node; n; n = n.parent) if ((n.metadata as PartData | null)?.dynamic) return true;
+  return false;
+}
+
+/** Every node under `root`, parents before children. */
+function under(root: Node): Node[] {
+  const out: Node[] = [];
+  const walk = (n: Node): void => { for (const c of n.getChildren()) { out.push(c); walk(c); } };
+  walk(root);
+  return out;
+}
+
+export async function buildHouse(scene: Scene, quality: Quality): Promise<House> {
+  // The worker's baked textures are not used: the surfaces are drawn on the GPU (render/textures.ts).
+  // Each room its own materials (sharing the textures), so each can be lit by its own bounce.
+  const tex = surfaces(scene);
+  const mats = createMaterials(scene, tex), hallMats = createMaterials(scene, tex);
+  const still: Material[] = [];
+  let dirty = false;
+  const kit: Kit = { scene, s: new Shapes(scene), mats, changed: () => { dirty = true; }, still: (m) => { still.push(m); } };
+
+  const lights = houseLights(scene, quality.shadowSize);
+  const hallKit: Kit = { ...kit, mats: hallMats };
+  const hall = buildHall(hallKit, lights, quality.mirror);
+  const room = buildRoom(kit, lights);
+  const screen = showScreen(kit, lights, new Vector3(0, UP, -ROOM.halfDepth), 0);
+  const door = frontDoor(hallKit);
+  door.object.position.set(0, 0, HALL.z1);
+  door.object.rotationQuaternion = euler(0, Math.PI, 0);
+  // The street, with materials of its own (lit by its own bounce, as each room is).
+  const streetKit: Kit = { ...kit, mats: createMaterials(scene, tex) };
+  const street = buildExterior(streetKit, lights);
+  const opener = doorway(scene, door);
+
+  // The switches, and which rooms are drawn (atmosphere.ts).
+  const air = atmosphere(scene, lights, room, hall, street);
+
+  // Every mesh: shadows as each part asked, still ones frozen in place. The street's meshes cast
+  // into no shadow map: the only lights with shadows are the cinema's floor lamps, kept off the street (below).
+  const roots: TransformNode[] = [hall.group, room.group, screen.object, door.object, street.group];
+  const statics: AbstractMesh[] = [], casters: AbstractMesh[] = [], moving: AbstractMesh[] = [];
+  for (const root of roots) {
+    root.computeWorldMatrix(true);
+    for (const n of under(root)) {
+      if (!(n instanceof TransformNode)) continue;
+      n.computeWorldMatrix(true);
+      if (!('getTotalVertices' in n)) continue;
+      const m = n as Mesh;
+      const d = data(m);
+      statics.push(m);
+      m.receiveShadows = d.receive ?? true;
+      if ((d.cast ?? true) && m.isVisible && root !== street.group) casters.push(m);
+      if (moves(m)) moving.push(m);
+      else {
+        m.freezeWorldMatrix();
+        m.doNotSyncBoundingInfo = true;
+      }
+    }
+  }
+  hall.mirror.place();
+  const meshesOf = (...nodes: TransformNode[]): AbstractMesh[] => nodes.flatMap((n) => under(n).filter((c): c is AbstractMesh => 'getTotalVertices' in c));
+  // Each room's shadowless light kept to it: no light through the floor between them (lights.ts).
+  const cinemaMeshes = meshesOf(room.group, screen.object), hallMeshes = meshesOf(hall.group, door.object), streetMeshes = meshesOf(street.group);
+  lights.excludeRoom('cinema', [...hallMeshes, ...streetMeshes]);
+  lights.excludeRoom('hall', [...cinemaMeshes, ...streetMeshes]);
+  // The street's moon and lamps stay out of the house: its walls are between, and none of these casts
+  // a shadow. The front door is lit from both sides: the street's light on its outer face, the hall's
+  // on its inner one (a face turned from a light takes none of it).
+  lights.excludeRoom('street', [...cinemaMeshes, ...meshesOf(hall.group)]);
+  // The cinema's floor lamps keep to it by their shadows, but their shadow maps end at shadowMaxZ
+  // (lights.ts), short of the street: the street is kept out of their light.
+  for (const lamp of lights.lamps) lamp.excludedMeshes.push(...streetMeshes);
+  // Each room captured from its middle at eye height, with the house lights up, seeing the whole
+  // house: the other room's light down or up the stairwell is in its bounce.
+  const whole = [...cinemaMeshes, ...hallMeshes];
+  const at = (eye: Vector3) => () => air.update({ eye, doorOpen: 0, showLevel: 0 });
+  const cinemaEye = new Vector3(0, UP + 1.6, 0), hallEye = new Vector3((HALL.x0 + HALL.x1) / 2, 1.6, (HALL.z0 + HALL.z1) / 2);
+  // The street is captured from the middle of the garden path at eye height, the door shut, seeing
+  // the street, the house front and the sky: the night sky's own light is in its bounce, and the
+  // porch lamp's light on the step is not all it sees. Its light is the moon's and the sky's, which
+  // never change, and its lamps', which stay on: its bounce keeps the strength it was captured at.
+  const streetEye = new Vector3(0, 1.6, (FRONT + GATE_Z) / 2);
+  const light = bounce(scene, [
+    { name: 'cinema', at: cinemaEye, meshes: cinemaMeshes, seen: whole, light: at(cinemaEye), level: () => room.fittings.level },
+    { name: 'hall', at: hallEye, meshes: hallMeshes, seen: whole, light: at(hallEye), level: () => hall.lantern.level },
+    { name: 'street', at: streetEye, meshes: streetMeshes, seen: [...streetMeshes, ...meshesOf(door.object)], light: at(streetEye), level: () => 1 },
+  ]);
+  for (const gen of lights.shadows) for (const m of casters) gen.addShadowCaster(m, false);
+
+  const engine = scene.getEngine();
+  /** The room each thing that moves about is in (enter()). */
+  const rooms = new Map<object, RoomName>();
+  return {
+    mats, textures: tex, statics, casters, moving, screen, room, hall, street, door, doorway: opener, houseLights: lights,
+    lights: lights.all,
+    shadows: lights.shadows,
+    atmosphere: air,
+    bounce: light,
+    enter(key, meshes, materials, place, force = false) {
+      const was = rooms.get(key);
+      let changed = light.follow(key, materials, place, force);
+      if (was !== place || force) {
+        for (const r of ['cinema', 'hall', 'street'] as const) {
+          if (r === place) lights.includeRoom(r, meshes); else lights.excludeRoom(r, meshes);
+        }
+        // Out on the street, out of the floor lamps' light (see above); back in, in it again.
+        for (const lamp of lights.lamps) {
+          const out = lamp.excludedMeshes;
+          for (const m of meshes) {
+            const i = out.indexOf(m);
+            if (place === 'street' && i < 0) out.push(m);
+            else if (place !== 'street' && i >= 0) out.splice(i, 1);
+          }
+        }
+        rooms.set(key, place);
+        changed = true;
+      }
+      return changed;
+    },
+    screenSize: SCREEN,
+    pickable: (m) => m.isPickable && m.isEnabled(),
+    sync() {
+      if (!dirty) return;
+      dirty = false;
+      // Only FAST snapshot mode needs a new recording for a light or material change: STANDARD mode
+      // still updates every uniform buffer (Babylon docs, WebGPU snapshot rendering). WebGPU only.
+      if (engine instanceof WebGPUEngine && engine.snapshotRendering && engine.snapshotRenderingMode === Constants.SNAPSHOTRENDERING_FAST) engine.snapshotRenderingReset();
+    },
+    freeze() {
+      for (const m of still) m.freeze();
+    },
+  };
+}

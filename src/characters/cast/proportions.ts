@@ -1,5 +1,5 @@
 // A guest's proportions, free of any engine: the joints that size its skeleton. Both builds read it
-// (src/characters/cast/build.ts, spike/characters).
+// (src/characters/cast/build.ts, babylon/characters).
 import type { V3 } from '../sdf';
 
 /** Arms are modelled held out, this far below level, and lowered by the animator. */
