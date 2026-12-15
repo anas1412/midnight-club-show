@@ -42,11 +42,6 @@ const RESTING: Record<PropName, MenuStep> = {
 /** What the props offer once taken up, offline (src/main.ts propStep). */
 const TAKEN: Record<PropName, MenuStep> = { book: { step: 'host' }, phone: { step: 'code', code: '' } };
 
-/** Keys of the game the Babylon build has nothing behind: they say so, and their legend lines are dimmed. */
-const MISSING: Partial<Record<Action, string>> = {
-  view: 'Leaning in to watch is not in the Babylon build yet',
-  music: 'Music is not in the Babylon build yet',
-};
 const NETWORK = 'Rooms need the network, which the Babylon build does not have yet';
 
 export interface UIOptions {
@@ -73,6 +68,20 @@ export interface UIOptions {
   onShare: () => void;
   /** Whether the camera in use follows the mouse: the pointer is locked to the canvas, and the look hint offered, only then. */
   looking?: () => boolean;
+  /** On the street (the title): a click, the interact key, Enter or Space steps inside (src/main.ts stepInside). Main goes to the room when the walk in ends. */
+  onStepInside?: () => void;
+  /** Leaving (the book's Leave, or the interact key at the front door): the UI is back on the title; main walks the guest out. */
+  onLeave?: () => void;
+  /** The sound setting to show at first (settings.volume, settings.muted). */
+  sound?: { volume: number; muted: boolean };
+  /** The pause screen's slider or mute button changed the sound: main keeps it (babylon/show/sound.ts) and shows it back with hud.setSound. */
+  onSound?: (volume: number, muted: boolean) => void;
+  /** The view key: lean in to watch the screen, or sit back (babylon/show/lean.ts). */
+  onView?: () => void;
+  /** The music key: the television on or off (babylon/show/sound.ts). */
+  onMusic?: () => void;
+  /** The shared room's keys in the room: lock, mic and chat (babylon/net key()). Returns whether the key was taken. */
+  onKey?: (action: Action) => boolean;
 }
 
 export interface SpikeUI {
@@ -85,11 +94,25 @@ export interface SpikeUI {
   readonly bindings: Bindings;
   /** True while the pause screen is up: the walker should not take the walking keys. */
   readonly paused: boolean;
-  /** Takes up a prop (its plates take the mouse and keys) or puts it down with null. */
-  use(prop: PropName | null): void;
+  /**
+   * Takes up a prop (its plates take the mouse and keys, and the mouse is let go so they can be
+   * clicked) or puts the one in use down with null (the mouse is taken again for looking about).
+   * `step`: what the plates show; left out, the offline defaults (taken up: what the prop offers,
+   * put down: its resting lettering); null when putting down leaves the plates as they are (a call
+   * under way keeps showing how it goes).
+   */
+  use(prop: PropName | null, step?: MenuStep | null): void;
+  /**
+   * What the plates' choices do (babylon/player/props.ts Props.actions). The plates are made with
+   * the UI, before the game's props exist, so they reach these through the UI; until it is set,
+   * every choice says the network is missing.
+   */
+  setMenu(actions: MenuActions): void;
+  /** Out of the room and back to the street: the prop put down, the chooser away, the title, then options.onLeave. */
+  leave(): void;
   /** The show's keys in the legend, as the game's hud.setShow(): lit while it runs, the share key while sharing, offered while a screen is shared. */
   setShow(running: boolean, sharing: boolean, shared: boolean): void;
-  /** Once a frame. `voices`: who is talking (none in the Babylon build, which has no voice chat). */
+  /** Once a frame. `voices`: who is talking in a shared room (babylon/net voices()); none alone. */
   update(dt: number, voices?: Voiced[]): void;
   dispose(): void;
 }
@@ -101,16 +124,18 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
   const metrics = new Metrics(engine);
   const adt = AdvancedDynamicTexture.CreateFullscreenUI('ui', true, scene);
   adt.layer!.applyPostProcess = false;
-  const sound = { volume: 0.7, muted: false };
+  const sound = options.sound ?? { volume: 0.7, muted: false };
   const hud = new Hud(adt, metrics, bindings, {
-    onSound: (volume, muted) => { sound.volume = volume; sound.muted = muted; hud.setSound(volume, muted); },
+    onSound: (volume, muted) => {
+      if (options.onSound) { options.onSound(volume, muted); return; }
+      sound.volume = volume; sound.muted = muted; hud.setSound(volume, muted);
+    },
     onQuality: options.onQuality,
-    soundNote: 'The Babylon build plays no sound yet',
+    soundNote: '',
     qualityNote: 'The house is built again at the new level',
   });
   hud.setSound(sound.volume, sound.muted);
   hud.setQuality(options.quality, false);
-  for (const action of Object.keys(MISSING) as Action[]) hud.setAvailable(action, false);
   // As the game does: the Keyboard Map API where the browser offers it (Brave may not), and otherwise
   // the layout is read from the first keys pressed, which say what character each key position gives.
   let layoutKnown = false;
@@ -122,10 +147,10 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
   });
   const talkers = new Talkers(hud, adt);
 
+  // The page opens on the street, the title, as the game does; main goes to the room once the guest is in.
   const state = new StateMachine('title');
   state.on((to) => hud.setState(to));
-  state.go('room');
-  hud.setState('room');
+  hud.setState('title');
   // Nothing is shared yet: the show's key is not offered (main sets it as sharing starts and stops).
   hud.setShow(false, false, false);
   hud.setTaught(options.taught);
@@ -134,19 +159,26 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
   // and losing it any other way (the browser's own Escape) pauses. Babylon's engine owns the lock.
   const looking = options.looking ?? ((): boolean => false);
   const lockPointer = (): void => { if (looking() && !engine.isPointerLock) engine.enterPointerlock(); };
-  state.on((to) => { if (to === 'paused' && engine.isPointerLock) engine.exitPointerlock(); });
+  // Paused, or out on the street again: the mouse is given back (src/main.ts input.unlock).
+  state.on((to) => { if ((to === 'paused' || to === 'title') && engine.isPointerLock) engine.exitPointerlock(); });
   hud.onCarryOn = () => { state.go('room'); lockPointer(); };
   let wasLocked = false;
 
-  // --- The props' lettering. Offline, every choice on them asks for the network the Babylon build lacks.
+  // --- The props' lettering. Its choices go to the game's props once main hands them over
+  // (setMenu); before that, every choice on them asks for the network the Babylon build lacks.
   const plates: Partial<Record<PropName, Plates>> = {};
   let using: PropName | null = null;
   const tell = (text: string): void => { if (using) plates[using]?.say(text); else hud.say(text); };
-  const actions: MenuActions = {
+  const offline: MenuActions = {
     host: () => tell(NETWORK), join: () => tell(NETWORK), copyLink: () => tell(NETWORK), giveHost: () => tell(NETWORK),
     turn: () => tell(NETWORK), confirm: () => tell(NETWORK),
     back: () => use(null),
-    leave: () => hud.say('The street is not in the Babylon build yet'),
+    leave: () => leave(),
+  };
+  let menu: MenuActions = offline;
+  const actions: MenuActions = {
+    host: () => menu.host(), join: (code) => menu.join(code), copyLink: () => menu.copyLink(), giveHost: (i) => menu.giveHost(i),
+    turn: (by) => menu.turn(by), confirm: () => menu.confirm(), back: () => menu.back(), leave: () => menu.leave(),
   };
   for (const name of Object.keys(STYLE) as PropName[]) {
     const face = options.faces?.[name];
@@ -155,12 +187,15 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
     p.show(RESTING[name]);
     plates[name] = p;
   }
-  const use = (prop: PropName | null): void => {
-    if (using) {
-      const p = plates[using]!;
+  const use = (prop: PropName | null, step?: MenuStep | null): void => {
+    const was = using;
+    if (was) {
+      const p = plates[was]!;
       p.active = false;
       p.say('');
-      p.show(RESTING[using]);
+      // Putting it down: its resting lettering, the step given, or (null) as it is.
+      if (!prop && step !== null) p.show(step ?? RESTING[was]);
+      else if (prop) p.show(RESTING[was]);
     }
     using = prop && plates[prop] ? prop : null;
     hud.setUsing(using !== null);
@@ -168,12 +203,24 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
       const p = plates[using]!;
       p.active = true;
       p.say('');
-      p.show(TAKEN[using]);
-    }
+      p.show(step ?? TAKEN[using]);
+      // The plates are clicked: the mouse is let go (src/main.ts startUsing input.unlock).
+      if (engine.isPointerLock) engine.exitPointerlock();
+    } else if (was && state.current === 'room') lockPointer();
   };
 
+  /** Out of the room and back to the street (src/main.ts menuActions.leave). */
+  const leave = (): void => {
+    use(null);
+    hud.setChooser(null);
+    state.go('title');
+    options.onLeave?.();
+  };
+
+  // On the street a click steps inside; in the room it takes the mouse for looking about.
   const clicks: Observer<PointerInfo> = scene.onPointerObservable.add(() => {
-    if (state.current === 'room' && !using) lockPointer();
+    if (state.current === 'title') options.onStepInside?.();
+    else if (state.current === 'room' && !using) lockPointer();
   }, PointerEventTypes.POINTERDOWN);
   // How far the mouse has looked about, for the first steps, as the game counts it (src/main.ts):
   // the mouse's own movement while it turns the view.
@@ -190,6 +237,12 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
     // At a prop its plates take the keys, Escape included; a key held down repeats nothing here.
     if (using || e.repeat || e.target instanceof HTMLInputElement) return;
     const action = bindings.actionFor(e.code);
+    // On the street: the interact key, Enter or Space steps inside (src/main.ts); the full-screen key still works.
+    if (state.current === 'title' && (e.code === 'Enter' || e.code === 'Space' || action === 'interact')) {
+      options.onStepInside?.();
+      e.preventDefault();
+      return;
+    }
     if (!action) return;
     if (action === 'fullscreen') { engine.switchFullscreen(false); return; }
     if (action === 'pause') {
@@ -203,8 +256,9 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
     // The show is a shared screen, as in the game (src/main.ts): main shares and runs it.
     if (action === 'show') { if (!options.onShow()) hud.say(`Share a screen first: ${labelFor(bindings.primary('share'), hud.currentLayout)}`); return; }
     if (action === 'share') { options.onShare(); return; }
-    const missing = MISSING[action];
-    if (missing) hud.say(missing);
+    if (action === 'view') { options.onView?.(); return; }
+    if (action === 'music') { options.onMusic?.(); return; }
+    options.onKey?.(action);
   }, KeyboardEventTypes.KEYDOWN);
 
   // --- The window's size: the GUI sizes its texture itself; the CSS lengths are worked out again.
@@ -224,6 +278,8 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
     adt, hud, talkers, plates, state, bindings,
     get paused() { return state.current === 'paused'; },
     use,
+    setMenu: (actions) => { menu = actions; },
+    leave,
     setShow: (running, sharing, shared) => hud.setShow(running, sharing, shared),
     update(dt: number, voices: Voiced[] = []): void {
       time += dt;

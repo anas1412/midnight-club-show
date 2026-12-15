@@ -24,6 +24,11 @@ export class ScreenShare {
   }
 
   private loud = 1;
+  /**
+   * True when a received screen's sound is played by someone else (the Babylon build's audio engine,
+   * from `source`): the element then stays silent, and setSound() does not reach it.
+   */
+  soundElsewhere = false;
   /** Called when sharing starts or stops, however it was stopped. */
   onChange: (active: boolean) => void = () => {};
 
@@ -72,7 +77,7 @@ export class ScreenShare {
   private show(stream: MediaStream, own: boolean): void {
     this.stream = stream; this.own = own;
     // The sharer already hears the tab itself; everyone else needs the sound.
-    this.video.muted = own;
+    this.video.muted = own || this.soundElsewhere;
     this.video.volume = this.loud;
     // The browser's own "Stop sharing" button ends the track without telling anyone else.
     stream.getVideoTracks()[0]?.addEventListener('ended', () => { if (this.stream === stream) this.stop(); });

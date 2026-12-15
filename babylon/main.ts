@@ -7,21 +7,31 @@ import './measure.js';
 import HavokPhysics from '@babylonjs/havok';
 import havokWasm from '@babylonjs/havok/lib/esm/HavokPhysics.wasm?url';
 import {
-  KeyboardEventTypes, Constants,
+  KeyboardEventTypes, Constants, EasingFunction, SineEase,
   CharacterSupportedState, Color4, MultiMaterial, Engine, FollowCamera, FreeCamera, MeshBuilder, HavokPlugin, PBRMaterial, PhysicsCharacterController, Quaternion, Scene,
   PhysicsRaycastResult, SnapshotRenderingHelper, WebGPUCacheRenderPipeline, type Material, Tools, Vector3, WebGPUEngine, type AbstractMesh, type FollowCameraMouseWheelInput, type FollowCameraPointersInput,
 } from '@babylonjs/core';
-import { buildColliders } from './colliders';
+import { buildColliders, buildStreetColliders } from './colliders';
+import { arrival } from './player/arrival';
 import { buildGuest, idle, SPECIES, Workshop, type Guest, type SpeciesId } from './characters';
+import { CAST, Hold, type PlayerBody } from './player/body';
+import { Dressing } from './player/dressing';
+import { Interact, type Spot } from './player/interact';
+import { Props } from './player/props';
+import { Seating } from './player/seats';
 import { buildHouse } from './world';
+import { Lean, THEATRE_LAYER } from './show/lean';
+import { Sound } from './show/sound';
+import { Television } from './show/television';
 import { ScreenShare } from '../src/show/share';
-import { damp, lerp } from '../src/core/math';
+import { angleDelta, damp, lerp } from '../src/core/math';
 import { createMaterials } from './render/materials';
 import { loadSettings, saveSettings } from '../src/core/settings';
 import { qualityFor } from '../src/render/quality';
 import { applyLook } from './look';
 import { mountUI } from './ui';
-import { STAIR_PATH, STANDING, SPAWN, UP } from '../src/world/layout';
+import { mountNetwork, type Network } from './net';
+import { STAIR_PATH, STANDING, UP } from '../src/world/layout';
 import { LENS, RUN, VIEW, WALK } from '../src/player/tuning';
 import type { Action } from '../src/core/bindings';
 
@@ -96,18 +106,27 @@ camera.inputs.clear();
 // bodies and garments are meshed in the wardrobe's own workers while the house is built.
 const t0 = performance.now();
 const workshop = new Workshop();
-// ?walker=<species> walks (the fox when not given); another species stands by: the rat beside the fox, the fox beside anyone else.
-const walkerId = (params.get('walker') ?? 'fox') as SpeciesId;
+// ?walker=<species> walks; otherwise the guest last chosen at the mirror (settings.guest, by name), in
+// what they last wore there (settings.outfit); the first time, the fox. Another species stands by:
+// the rat beside the fox, the fox beside anyone else.
+const chosen = CAST.find((s) => SPECIES[s]().name === settings.guest);
+const walkerId = (params.get('walker') ?? chosen ?? 'fox') as SpeciesId;
+const walkerOutfit = !params.get('walker') && chosen && settings.outfit ? settings.outfit : SPECIES[walkerId]().outfit;
 if (!(walkerId in SPECIES)) throw new Error(`No species ${walkerId}: ${Object.keys(SPECIES).join(', ')}`);
 const standerId: SpeciesId = walkerId === 'fox' ? 'rat' : 'fox';
-const tailor = (species: SpeciesId) => workshop.make({ species, garments: SPECIES[species]().outfit.garments, cell: QUALITY.bodyCell });
-const walkerCut = tailor(walkerId), standerCut = tailor(standerId);
+const tailor = (species: SpeciesId, garments = SPECIES[species]().outfit.garments) => workshop.make({ species, garments, cell: QUALITY.bodyCell });
+const walkerCut = tailor(walkerId, walkerOutfit.garments), standerCut = tailor(standerId);
 const house = await buildHouse(scene, QUALITY);
 // Each guest its own materials (on the house's textures): it carries the light of the room it is in (world/bounce.ts).
-const walker = await buildGuest(scene, { species: walkerId, quality: QUALITY, mats: createMaterials(scene, house.textures), workshop, tailored: walkerCut });
+// `let`: the mirror changes who the player is (player/dressing.ts, become() below).
+let walker = await buildGuest(scene, { species: walkerId, outfit: walkerOutfit, quality: QUALITY, mats: createMaterials(scene, house.textures), workshop, tailored: walkerCut });
 const stander = await buildGuest(scene, { species: standerId, quality: QUALITY, mats: createMaterials(scene, house.textures), workshop, tailored: standerCut });
-workshop.close();
+// The workshop stays open: the mirror builds guests and tailors clothes in its workers, not on the page.
 buildColliders(scene, house.room.boxes, house.hall.boxes);
+buildStreetColliders(scene, house.door);
+// The way in and out (player/arrival.ts): the page opens on the street, the title, with the walker
+// waiting on the step; stepping inside walks them in through the front door, leaving walks them out.
+const way = arrival(scene, camera, house.doorway);
 /** The materials of `meshes`, once each. */
 /** Every material on `meshes`, a multi-material's parts included. */
 const materialsOf = (meshes: AbstractMesh[]): Material[] => [...new Set(meshes.flatMap((m) => (m.material instanceof MultiMaterial ? m.material.subMaterials : [m.material])).filter((m): m is Material => !!m))];
@@ -143,8 +162,11 @@ if (pad > 0) {
 // onAfterPhysicsObservable (once per lockstep physics step, with that step's length). Our only settings: the capsule's size from the
 // built body and the game's walking speed. Every other controller
 // property is left at Babylon's default. Nothing here knows about stairs.
+// Sized from the guest built; the mirror resizes it with setShapeOptions. Past this point the feet
+// are found from the controller's own foot offset (half the capsule), which follows that.
 const capsuleHeight = walker.height, capsuleRadius = walker.radius;
-const spawn = new Vector3(SPAWN.x, UP + capsuleHeight / 2 + 0.02, SPAWN.z);
+// On the step beside the front door, where the title finds them (arrival.ts porch).
+const spawn = new Vector3(way.porch.x, way.porch.y + capsuleHeight / 2 + 0.02, way.porch.z);
 const controller = new PhysicsCharacterController(spawn, { capsuleHeight, capsuleRadius }, scene);
 // The stairs collide as ramps (colliders.ts), so no step height is needed: Babylon's default of 0 stands.
 // The game's walking and running speeds (src/player/tuning.ts). ?speed= sets the walk, for measuring.
@@ -154,7 +176,11 @@ const inAirSpeed = walkSpeed;
 const jumpHeight = 0.5;
 const characterGravity = gravity;
 log('Controller: capsule height', capsuleHeight.toFixed(3), 'radius', capsuleRadius.toFixed(3), 'maxStepHeight', controller.maxStepHeight, 'maxSlopeCosine', controller.maxSlopeCosine, 'keepDistance', controller.keepDistance, '(default)', 'speed', onGroundSpeed);
-let yaw = SPAWN.yaw;
+let yaw = 0; // turned to the street's camera by arrival.ts facing
+// The player's guest as the seats, the mirror and the props see it (player/body.ts), and the one
+// Hold that moves it when it is not walking: easing onto a seat, to the mirror or a prop.
+const body: PlayerBody = { controller, get guest() { return walker; }, get yaw() { return yaw; }, set yaw(v) { yaw = v; } };
+const hold = new Hold(body);
 const up = new Vector3(0, 1, 0);
 const forwardLocalSpace = new Vector3(0, 0, 1);
 const characterOrientation = Quaternion.Identity();
@@ -168,6 +194,8 @@ scene.onKeyboardObservable.add(({ type, event }) => {
   if (type === KeyboardEventTypes.KEYUP) { keys.delete(event.code); return; }
   if (event.repeat) return;
   keys.add(event.code);
+  // On the street Space steps inside (ui), and the arrival chooses the camera.
+  if (way.stage !== 'house') return;
   if (event.code === 'Space') wantJump = true;
   if (event.code === 'KeyC') useCamera(cameraMode === 'view' ? 'follow' : 'view');
 });
@@ -194,8 +222,7 @@ follow.inputs.removeByType('FollowCameraKeyboardMoveInput'); // the arrow keys w
 const wanted = { radius: VIEW.zoom, height: VIEW.zoom * Math.sin(VIEW.pitch) };
 const HEIGHT = { min: VIEW.zoom * Math.sin(VIEW.pitchMin), max: VIEW.zoom * Math.sin(VIEW.pitchMax) };
 follow.radius = wanted.radius; follow.heightOffset = wanted.height;
-// Behind the guest as they arrive, as the game starts.
-follow.rotationOffset = Tools.ToDegrees(SPAWN.yaw + Math.PI);
+// Where round the walker it starts is the arrival's (way.bearing), set as it takes over from the street.
 const pointers = follow.inputs.attached.pointers as FollowCameraPointersInput;
 pointers.angularSensibilityX = -1 / Tools.ToDegrees(VIEW.yawPerPixel);
 pointers.axisYControlHeight = true;
@@ -214,7 +241,7 @@ function arm(dt: number, snap: boolean): void {
   // The arm's fixed point, over the walker's head; the hidden anchor is never drawn, so nothing else
   // computes its world matrix.
   const p = controller.getPosition();
-  anchor.position.set(p.x, p.y - capsuleHeight / 2 + walker.eye, p.z);
+  anchor.position.set(p.x, p.y - controller.footOffset + walker.eye, p.z);
   anchor.computeWorldMatrix(true);
   // The inputs changed follow.radius and heightOffset since the last frame: those changes are the player's.
   wanted.radius = Math.min(VIEW.zoomMax, Math.max(VIEW.nearest, wanted.radius + follow.radius - set.radius));
@@ -234,15 +261,18 @@ function arm(dt: number, snap: boolean): void {
 }
 follow.onAfterCheckInputsObservable.add(() => arm(engine.getDeltaTime() / 1000, false));
 // The three.js build's look: environment light, ACES tone mapping, bloom and grade (look.ts). ?look=0 leaves it off.
-const look = params.get('look') !== '0' ? applyLook(scene, [camera, follow], QUALITY) : null;
+// Leaning in to watch (show/lean.ts): its gliding camera takes the look with the others.
+const lean = new Lean({ scene, screen: house.screen, canvas, rerecord: (why, change) => rerecord(why, change) });
+const look = params.get('look') !== '0' ? applyLook(scene, [camera, follow, lean.camera], QUALITY) : null;
 let cameraMode: 'view' | 'follow' = 'view';
-function useCamera(mode: 'view' | 'follow'): void {
+/** `snap`: the FollowCamera straight to its place; false lets it glide there from where it was put (the street's camera, walking in). */
+function useCamera(mode: 'view' | 'follow', snap = true): void {
   cameraMode = mode;
   // A different camera means different recorded draws.
   rerecord('camera', () => {
     scene.activeCamera = mode === 'view' ? camera : follow;
     // Only the camera in use takes the mouse and wheel; the measuring view takes neither.
-    if (mode === 'follow') { follow.attachControl(true); arm(0, true); } else follow.detachControl();
+    if (mode === 'follow') { follow.attachControl(true); arm(0, snap); } else follow.detachControl();
   });
 }
 
@@ -254,14 +284,25 @@ let routeStart = 0;
 const heights: { t: number; y: number; x: number; z: number; state: number }[] = [];
 let logging = false;
 
+/** Where the walker's feet are, from the controller's capsule. */
+function feetNow(): Vector3 {
+  const p = controller.getPosition();
+  return new Vector3(p.x, p.y - controller.footOffset, p.z);
+}
 /** The direction asked for, in world space: the route's next point, or WASD relative to the camera. */
 function wantedDirection(): Vector3 {
-  if (ui.paused) return Vector3.Zero();
+  // Paused, or leaning in to watch: the walk keys do nothing until the view is left.
+  if (ui.paused || (lean.leaning && way.stage === 'house')) return Vector3.Zero();
   if (route.length) {
     const p = controller.getPosition();
     const to = new Vector3(route[0].x - p.x, 0, route[0].z - p.z);
     if (to.length() < 0.12) { route.shift(); if (!route.length) finishRoute(true); return Vector3.Zero(); }
     return to.normalize();
+  }
+  // Walking in or out, or waiting on the street: the arrival steers, at a walk.
+  if (way.stage !== 'house') {
+    onGroundSpeed = way.pace;
+    return way.steer(feetNow()) ?? Vector3.Zero();
   }
   const f = scene.activeCamera!.getDirection(new Vector3(0, 0, -1)); f.y = 0; f.normalize();
   const r = Vector3.Cross(f, up).normalize();
@@ -328,23 +369,27 @@ function getDesiredVelocity(deltaTime: number, supportInfo: Support, orientation
   return currentVelocity.add(upWorld.scale(u - curRelVel));
 }
 
-let speedNow = 0, lastYaw = SPAWN.yaw;
+let speedNow = 0, lastYaw = yaw;
 scene.onAfterPhysicsObservable.add(() => {
   // Under lockstep this runs once per fixed physics step: the step's own length is the delta.
   const dt = scene.getPhysicsEngine()!.getTimeStep();
   if (!dt) return;
+  // Held (seated, at the mirror or a prop, easing onto or off a seat): the Hold places the controller, nothing walks it.
+  if (hold.active) { speedNow = 0; return; }
   const down = new Vector3(0, -1, 0);
   const support = controller.checkSupport(dt, down);
   // The sample turns the character with the camera; here it turns to the direction asked for.
   const dir = wantedDirection();
   if (dir.lengthSquared() > 0) yaw = Math.atan2(dir.x, dir.z);
+  // Standing, the arrival may turn them: to the street's camera, down the hall, back to the camera.
+  else if (way.facing !== null) yaw += angleDelta(yaw, way.facing) * damp(6, dt);
   Quaternion.FromEulerAnglesToRef(0, yaw, 0, characterOrientation);
   inputDirection.set(0, 0, dir.lengthSquared() > 0 ? 1 : 0);
   const desiredLinearVelocity = getDesiredVelocity(dt, support, characterOrientation, controller.getVelocity());
   controller.setVelocity(desiredLinearVelocity);
   controller.integrate(dt, support, characterGravity);
   const p = controller.getPosition();
-  if (logging) heights.push({ t: performance.now(), y: p.y - capsuleHeight / 2, x: p.x, z: p.z, state: support.supportedState });
+  if (logging) heights.push({ t: performance.now(), y: p.y - controller.footOffset, x: p.x, z: p.z, state: support.supportedState });
   if (route.length && performance.now() - routeStart > 30000) finishRoute(false);
   const v = controller.getVelocity();
   speedNow = Math.hypot(v.x, v.z);
@@ -371,16 +416,23 @@ function rerecord(why: string, change?: () => void): void {
   change?.();
   if (recording) { snapshot.enableSnapshotRendering(why); log('Recorded again:', why, `(${++rerecords})`); }
 }
-const moving: AbstractMesh[] = [...walker.meshes, ...stander.meshes, ...house.moving];
+/** What moves each frame, for the snapshot: the player's guest is whoever it is now. */
+const moving = (): AbstractMesh[] => [...walker.meshes, ...stander.meshes, ...house.moving, ...net.guests.flatMap((g) => g.meshes)];
+// The street's camera is the measuring FreeCamera (cameraMode 'view'), which the arrival frames.
 if (params.get('camera') === 'follow') useCamera('follow');
-// The show, as the game runs it (src/main.ts): a screen shared from this browser goes up on the big
-// screen and starts the show; the show key hides and shows it again. The cinema's lamps dim as it comes up. The network half (other guests seeing it) is not in the Babylon build.
+// The show, as the game runs it (src/main.ts): a screen shared goes up on the big screen and starts
+// the show; the show key hides and shows it again. The cinema's lamps dim as it comes up. The network
+// (babylon/net, made below) runs the share: it sends ours to the room and puts theirs up here.
 const share = new ScreenShare();
-let showOn = false, showLevel = 0;
-share.onChange = (active) => {
-  house.screen.setSource(active ? share : null);
-  showOn = active;
-};
+// The house's sound (show/sound.ts): Babylon's audio engine, unlocked by the title's click or key.
+const sound = await Sound.create(settings, share);
+let showLevel = 0;
+/** The view key: lean in or sit back. The FollowCamera does not take the mouse while leaning, as the game ignores it then. */
+function toggleLean(): void {
+  lean.toggle();
+  if (cameraMode !== 'follow') return;
+  if (lean.leaning) follow.detachControl(); else follow.attachControl(true);
+}
 // The game's UI in Babylon GUI (babylon/ui): HUD, pause screen, talkers, plates on the props.
 const ui = await mountUI(scene, engine, {
   rerecord: snapshot ? (why) => rerecord(why) : null,
@@ -392,44 +444,204 @@ const ui = await mountUI(scene, engine, {
   looking: () => cameraMode === 'follow',
   taught: settings.taught,
   onTaught: () => { settings.taught = true; saveSettings(settings); },
-  onShow: () => { if (!share.active) return false; showOn = !showOn; return true; },
-  onShare: () => { if (share.own && share.active) share.stop(); else void share.start(); },
+  onShow: () => net.show(),
+  onShare: () => net.share(),
+  onKey: (action) => net.key(action),
+  // Opened from an invite link, the house rings that room as the guest walks in (src/main.ts stepInside).
+  onStepInside: () => { sound.unlock(); if (way.stage === 'street') { way.enter(); net.invite(); } },
+  sound: { volume: settings.volume, muted: settings.muted },
+  onSound: (volume, muted) => sound.set(volume, muted),
+  onView: toggleLean,
+  onMusic: () => { sound.toggleMusic(); },
+  // Out of the house, as the game's leave: the show stops, and the walker goes down and out to the step.
+  onLeave: () => {
+    if (way.stage !== 'house') return;
+    // Nothing is held on the way out: off any seat, away from the mirror (as you were) and the props.
+    seating.leave(); dressing.cancel(); props.reset(); tv.stop();
+    if (lean.leaning) toggleLean();
+    if (share.active) share.stop();
+    // Out of the room, if in one: the others see this guest go.
+    net.leave();
+    showLevel = 0;
+    way.leave(feetNow());
+  },
 });
+sound.showOn(ui.hud);
+// While the picture alone is shown, the theatre camera draws the HUD's layer and nothing else (show/lean.ts).
+ui.adt.layer!.layerMask |= THEATRE_LAYER;
 // The props' plates stand where their props do: lit by that room's bounce.
 for (const p of Object.values(ui.plates)) if (p) house.enter(p, [p.mesh], [p.material], house.bounce.roomAt(p.mesh.getAbsolutePosition()));
 
+// --- Seats, the mirror and the props (player/). They reach the shared room through the network's
+// RoomLink (babylon/net, made below), which hands the room's answers back to them.
+const seating = new Seating(body, hold, house.room.seats, UP);
+/** Makes `g` the player's guest: shown where the walker stands, carried by a capsule of its size, lit and shadowed; the one left is hidden. */
+function become(g: Guest): void {
+  const was = walker, p = controller.getPosition();
+  g.root.position.set(p.x, p.y - controller.footOffset, p.z);
+  g.root.rotationQuaternion = Quaternion.FromEulerAngles(0, yaw, 0);
+  rerecord(`became ${g.name}`, () => {
+    was.root.setEnabled(false);
+    g.root.setEnabled(true);
+    walker = g;
+    // Babylon's own resize of the controller's capsule; the feet stay where they are.
+    controller.setShapeOptions({ capsuleHeight: g.height, capsuleRadius: g.radius });
+  });
+  house.enter(g, g.meshes, materialsOf(g.meshes), house.bounce.roomAt(g.root.position), true);
+  seating.rename();
+  if (cameraMode === 'follow') arm(0, false);
+}
+/**
+ * A guest built hidden, lit by its room and casting shadows, its new clothes taking that light at
+ * once: one the mirror turns to, or someone's in another browser.
+ */
+async function buildHidden(species: SpeciesId): Promise<Guest> {
+  const g = await buildGuest(scene, { species, quality: QUALITY, mats: createMaterials(scene, house.textures), workshop });
+  g.root.setEnabled(false);
+  g.onMeshesChanged.add(() => { if (house.enter(g, g.meshes, materialsOf(g.meshes), house.bounce.roomAt(g.root.position), true)) rerecord(`${g.name} dressed`); });
+  castFrom(g);
+  return g;
+}
+const dressing = new Dressing({
+  body, hold, hud: ui.hud, link: () => net.link,
+  build: (species) => buildHidden(species),
+  become,
+  remember: (g, outfit) => { settings.guest = g.name; settings.outfit = outfit; saveSettings(settings); },
+});
+const props = new Props({
+  body, hold, ui, faces: house.hall.faces, dressing, link: () => net.link,
+  // Room codes are upper case (src/net/protocol.ts validCode); an invite link may carry it either way.
+  invited: (params.get('room') ?? '').toUpperCase(),
+  armVoice: () => net.armVoice(),
+  leave: () => ui.leave(),
+});
+ui.setMenu(props.actions);
+// The front door from inside: the interact key leaves (the street's arrival.ts).
+const door: Spot = {
+  here: () => way.stage === 'house' && !hold.active && way.atDoor(feetNow()),
+  prompt: () => ({ text: 'Leave', at: way.prompts.leave }),
+  use: () => ui.leave(),
+};
+// The television (show/television.ts): its knobs are one of the things interact uses, and its chooser holds the keys while tuning.
+// Anyone in the room may turn the set, and it turns for everyone; off the air, the host's word (or yours alone) moves it on.
+const tv = new Television({
+  tv: house.room.tv, hud: ui.hud, canvas, body, hold,
+  onTurn: (channel) => net.session.setChannel(channel),
+  leads: () => !net.session.online || net.session.isHost,
+}, sound);
+const interact = new Interact({ scene, ui, props, dressing, seating, door, tv, leaning: () => lean.leaning, floor: UP });
+
+// --- The shared room (babylon/net): the session, the other guests, voices, chat and the people.
+const net: Network = mountNetwork({
+  scene, engine, hud: ui.hud, cards: ui.hud.cards,
+  onStreet: () => ui.state.current === 'title',
+  props, dressing, sound, share, screen: house.screen, seats: house.room.seats,
+  settings, save: () => saveSettings(settings),
+  local: () => {
+    const f = feetNow();
+    // No gaze is worked out for the walker in this build: the head looks ahead (0, 0).
+    return { x: f.x, z: f.z, yaw, seat: seating.index, speed: hold.active ? hold.speed : speedNow, gy: 0, gp: 0, y: f.y };
+  },
+  spawn: (species) => buildHidden(species),
+  despawn: (g) => rerecord(`${g.name} left`, () => g.dispose()),
+  rerecord: (why) => rerecord(why),
+  // The stander keeps the player company alone; in a shared room the others do.
+  online: (on) => { if (params.get('stander') !== '0') rerecord(on ? 'stander away' : 'stander back', () => stander.root.setEnabled(!on)); },
+  // While the chat's line has the keys the scene hears no key going up: nothing is left held.
+  typing: (on) => { if (on) keys.clear(); },
+  channel: (i) => tv.tuneTo(i, false),
+});
+// At a prop the camera comes round from behind the guest to face it square on (src/main.ts
+// usingView): the measuring FreeCamera takes over from the FollowCamera where it is and eases to
+// the prop's shot, and back again, then hands back.
+let propView = 0, propCamera = false;
+const propShot = { from: new Vector3(), at: new Vector3() };
+const propFrom = { from: new Vector3(), at: new Vector3() };
+const PROP_EASE = new SineEase();
+PROP_EASE.setEasingMode(EasingFunction.EASINGMODE_EASEINOUT);
+function propCameraUpdate(dt: number): void {
+  const shot = props.shot(follow.fov, engine.getAspectRatio(follow));
+  if (shot) { propShot.from.copyFrom(shot.from); propShot.at.copyFrom(shot.at); }
+  if (shot && !propCamera && cameraMode === 'follow') {
+    propCamera = true;
+    propFrom.from.copyFrom(follow.position); propFrom.at.copyFrom(anchor.position);
+    camera.position.copyFrom(follow.position);
+    camera.setTarget(anchor.position);
+    useCamera('view');
+  }
+  if (!propCamera) return;
+  propView = lerp(propView, shot ? 1 : 0, damp(4, dt));
+  if (!shot && propView < 0.002) { propCamera = false; propView = 0; useCamera('follow', false); return; }
+  const k = PROP_EASE.ease(propView);
+  camera.position.copyFrom(Vector3.Lerp(propFrom.from, propShot.from, k));
+  camera.setTarget(Vector3.Lerp(propFrom.at, propShot.at, k));
+}
+
 let time = 0;
+/** The camera the arrival last asked for: the FollowCamera is taken up when it asks for it, and C still switches in the house. */
+let wayCamera: 'street' | 'follow' = 'street';
 scene.onBeforeRenderObservable.add(() => {
   const dt = engine.getDeltaTime() / 1000;
   time += dt;
-  // The show comes up and goes down over about a second, as the game eases it, and the cinema's dimmer with it. The front door stays shut in the Babylon build.
-  showLevel = lerp(showLevel, showOn ? 1 : 0, damp(2.2, dt));
-  ui.setShow(showOn, share.own && share.active, share.active);
-  const shownChanged = house.atmosphere.update({ eye: scene.activeCamera!.globalPosition, doorOpen: 0, showLevel });
+  // The show comes up and goes down over about a second, as the game eases it, and the cinema's dimmer with it.
+  showLevel = lerp(showLevel, net.showOn ? 1 : 0, damp(2.2, dt));
+  ui.setShow(net.showOn, share.own && share.active, share.active);
+  // The other guests eased to where their browsers put them, before they are lit and drawn.
+  net.update(dt);
+  // The arrival: the street's camera, the door, the walks in and out (player/arrival.ts).
+  const feet = feetNow();
+  const head = new Vector3(feet.x, feet.y + walker.eye, feet.z);
+  const ended = way.update(dt, time, { feet, head, eye: scene.activeCamera!.globalPosition });
+  // Its camera: the FreeCamera on the street and going out; walking in, the FollowCamera takes over
+  // from where the street's camera is and glides in behind (arrival.ts bearing).
+  if (way.bearing !== null) follow.rotationOffset = Tools.ToDegrees(way.bearing);
+  if (way.camera === 'street' && cameraMode !== 'view') useCamera('view');
+  else if (way.camera === 'follow' && wayCamera === 'street' && cameraMode !== 'follow') {
+    follow.position.copyFrom(camera.position);
+    useCamera('follow', false);
+  }
+  wayCamera = way.camera;
+  if (ended === 'inside') ui.state.go('room');
+  else if (ended === 'outside') ui.state.go('title');
+  // The prompts: 'Step inside' on the street; in the house, whatever the interact key would use (player/interact.ts).
+  if (way.stage === 'street' && ui.state.current === 'title') ui.hud.setPrompt('Step inside', way.prompts.stepInside);
+  else if (way.stage !== 'house') ui.hud.setPrompt(null, null);
+  const shownChanged = house.atmosphere.update({ eye: scene.activeCamera!.globalPosition, doorOpen: house.doorway.progress, showLevel });
   if (shownChanged) rerecord('shown');
   house.bounce.update();
   // Each guest lit by the bounce of the room it stands in; a new texture bound is a new recording.
-  for (const g of [walker, stander]) if (house.enter(g, g.meshes, materialsOf(g.meshes), house.bounce.roomAt(g.root.position))) rerecord(`${g.name} in another room`);
+  for (const g of [walker, stander, ...net.guests]) if (house.enter(g, g.meshes, materialsOf(g.meshes), house.bounce.roomAt(g.root.position))) rerecord(`${g.name} in another room`);
   house.screen.update(time, showLevel);
   house.sync();
-  ui.update(dt);
+  ui.update(dt, net.voices());
+  // Held, the guest is placed by the Hold (it moves the controller with it); then the seat, the prompt and the prop's camera.
+  hold.update(dt);
+  seating.update(dt);
+  if (way.stage === 'house') interact.update();
+  propCameraUpdate(dt);
+  // Leaning in: the camera glides to the screen, then the picture alone is shown (show/lean.ts). It
+  // chooses the camera drawn with, which the listener and the television's player then follow.
+  lean.update(dt, cameraMode === 'view' ? camera : follow, showLevel);
+  ui.hud.setWatching(lean.amount > 0.5);
+  sound.listenFrom(scene.activeCamera!);
+  tv.update({ dt, time, inRoom: ui.state.current === 'room' || ui.state.current === 'paused', showLevel, camera: scene.activeCamera!, bare: lean.bare });
   const p = controller.getPosition();
-  walker.root.position.set(p.x, p.y - capsuleHeight / 2, p.z);
+  walker.root.position.set(p.x, p.y - controller.footOffset, p.z);
   walker.root.rotationQuaternion = Quaternion.FromEulerAngles(0, yaw, 0);
   walker.root.computeWorldMatrix(true);
   // The game's Animator, fed what the game's Player feeds it: ground speed and turning rate.
   let turn = yaw - lastYaw;
   turn = Math.atan2(Math.sin(turn), Math.cos(turn));
   lastYaw = yaw;
-  walker.update(dt, { ...idle(), speed: speedNow, turn: dt > 0 ? turn / dt : 0 });
+  walker.update(dt, seating.pose({ ...idle(), speed: hold.active ? hold.speed : speedNow, turn: dt > 0 ? turn / dt : 0, talking: net.myLevel() }));
   stander.update(dt, idle());
   const eye = scene.activeCamera!.globalPosition;
   // The fur's level of detail changes how many layers are drawn: in fast snapshot mode that is a
   // different recording (SnapshotRenderingHelper.updateMesh's docs), so the draws are recorded again.
   let layersChanged = false;
-  for (const g of [walker, stander]) layersChanged = g.setDistance(Vector3.Distance(eye, g.root.position)) || layersChanged;
+  for (const g of [walker, stander, ...net.guests]) layersChanged = g.setDistance(Vector3.Distance(eye, g.root.position)) || layersChanged;
   if (layersChanged) rerecord('fur detail');
-  if (snapshot && engine.snapshotRendering) snapshot.updateMesh([...moving, anchor]);
+  if (snapshot && engine.snapshotRendering) snapshot.updateMesh([...moving(), anchor]);
 });
 
 // The loop runs first: readiness (shaders, shadow maps) is reached by rendering, behind Babylon's
@@ -461,6 +673,8 @@ await new Promise<void>((done) => {
 });
 engine.hideLoadingUI();
 log('Loading screen hidden: every pipeline compiled');
+// The camera comes up the garden path from the gate now that there is something to see.
+way.restart();
 
 addEventListener('resize', () => engine.resize());
 
@@ -489,7 +703,7 @@ function summariseHeights(arrived: boolean): unknown {
 function walkStairs(way: 'up' | 'down'): Promise<unknown> {
   const path = way === 'up' ? STAIR_PATH : [...STAIR_PATH].reverse();
   const start = path[0];
-  controller.setPosition(new Vector3(start.x, start.y + capsuleHeight / 2 + 0.02, start.z));
+  controller.setPosition(new Vector3(start.x, start.y + controller.footOffset + 0.02, start.z));
   controller.setVelocity(Vector3.Zero());
   heights.length = 0;
   return new Promise((done) => {
@@ -506,17 +720,19 @@ function walkStairs(way: 'up' | 'down'): Promise<unknown> {
 
 Object.assign(window, {
   game: {
-    report, engine, scene, controller, walker, stander, heights, walkStairs, ui, house,
+    report, engine, scene, controller, stander, heights, walkStairs, ui, house, seating, dressing, props, hold, net,
+    get walker() { return walker; },
     /** Every guest the Babylon build can build (?walker=<id>), so checks cover all of them without listing any. */
     guests: Object.keys(SPECIES),
     get snapshot() { return engine.snapshotRendering; },
     setSnapshot(on: boolean) { if (!snapshot) return false; if (on && !engine.snapshotRendering) snapshot.enableSnapshotRendering('api'); if (!on && engine.snapshotRendering) snapshot.disableSnapshotRendering('api'); return engine.snapshotRendering; },
     camera: (mode: 'view' | 'follow') => useCamera(mode),
-    /** Fixes the measuring camera at `from` looking at `at`, as the game's game.shot() does. */
+    /** Fixes the measuring camera at `from` looking at `at`, as the game's game.shot() does. On the street (the title, and walking out) the arrival frames that camera every frame, over this shot. */
     shot(from: [number, number, number], at: [number, number, number]) { camera.position.set(...from); camera.setTarget(new Vector3(...at)); useCamera('view'); },
     /** Stands the walker with its feet at (x, y, z), turned to `yaw`: where the game's player stands. */
     place(x: number, y: number, z: number, at: number) {
-      controller.setPosition(new Vector3(x, y + capsuleHeight / 2 + 0.02, z));
+      seating.leave(); dressing.cancel(); props.stop(); hold.release();
+      controller.setPosition(new Vector3(x, y + controller.footOffset + 0.02, z));
       controller.setVelocity(Vector3.Zero());
       yaw = lastYaw = at;
       if (cameraMode === 'follow') arm(0, true);
@@ -533,5 +749,5 @@ setInterval(() => {
   if (!f.length) return;
   const avg = (k: 'interval' | 'cpu' | 'draws' | 'bundleReplays'): number => f.reduce((a, x) => a + x[k], 0) / f.length;
   const p = controller.getPosition();
-  hud.textContent = `${report.engine}${engine.snapshotRendering ? (engine.snapshotRenderingMode === Constants.SNAPSHOTRENDERING_FAST ? ' + fast snapshot' : ' + standard snapshot') : ''}  Babylon ${Engine.Version}\nframe ${avg('interval').toFixed(1)} ms  cpu ${avg('cpu').toFixed(2)} ms\njs draws ${avg('draws').toFixed(0)}  bundles ${avg('bundleReplays').toFixed(0)}\nfoot y ${(p.y - capsuleHeight / 2).toFixed(3)}  [WASD walk, C camera]`;
+  hud.textContent = `${report.engine}${engine.snapshotRendering ? (engine.snapshotRenderingMode === Constants.SNAPSHOTRENDERING_FAST ? ' + fast snapshot' : ' + standard snapshot') : ''}  Babylon ${Engine.Version}\nframe ${avg('interval').toFixed(1)} ms  cpu ${avg('cpu').toFixed(2)} ms\njs draws ${avg('draws').toFixed(0)}  bundles ${avg('bundleReplays').toFixed(0)}\nfoot y ${(p.y - controller.footOffset).toFixed(3)}  [WASD walk, C camera]`;
 }, 500);

@@ -106,6 +106,13 @@ What the Babylon build has now:
 
 ### Known bugs, to fix later
 
+- **Interaction spots are distance checks, not trigger zones.** Babylon 9.40's PhysicsCharacterController doesn't report triggers:
+  - its shape queries pass "should hit triggers" as false (characterController.js, around lines 1193 and 1204);
+  - trigger tracking is an open `//<todo updateTriggersSeen()`;
+  - it has no body in the physics world.
+  
+  Switch the mirror, prop, TV, door and seat checks to Havok trigger zones once Babylon supports them in the controller.
+
 - The shared picture shows black on the screen, while its light (RectAreaLight tint) does reach the room. It happens with snapshot rendering on and off, so it's in the VideoTexture path, not the bundles.
 - The cinemaBack view (three's player spot) renders a blank frame, with CPU around 110 ms. Cause unverified.
 - The stairs are verified for Fox and Rat only. Check the other seven once they're ported.

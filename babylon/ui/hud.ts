@@ -1,10 +1,9 @@
 // src/ui/hud.ts in Babylon GUI: the same corners, the same jobs, the same look (src/ui/hud.css),
 // drawn into one fullscreen AdvancedDynamicTexture instead of the DOM.
 //
-// Left for phase 3 (network features the Babylon build does not have): the chat (src/ui/chat.ts), the list
-// of people on the pause screen (src/ui/people.ts) and the invite and leave buttons that only a
-// shared room or the street offers. Their place in the layout is kept: `corner` is where the chat
-// mounts, and the pause screen's row of cards is where the people card goes.
+// The chat (babylon/ui/chat.ts) mounts in `corner`, under the talkers, and the list of people
+// (babylon/ui/people.ts) in `cards`, the pause screen's row, beside Sound and picture. Left out still:
+// the invite and leave buttons that only a shared room or the street offers.
 import type { Vector3 } from '@babylonjs/core';
 import { Matrix } from '@babylonjs/core';
 import { AdvancedDynamicTexture, Button, Container, Control, Image, RadialGradient, Rectangle, Slider, StackPanel, TextBlock } from '@babylonjs/gui';
@@ -878,6 +877,11 @@ export class Hud {
   /** Whether the list of who is talking shows: not on the street or in the theatre. */
   get talkersShown(): boolean {
     return this.state === 'room' || this.state === 'paused';
+  }
+
+  /** The pause screen's row of cards: the list of people (babylon/ui/people.ts) goes beside Sound and picture. */
+  get cards(): Container {
+    return this.pausedCards;
   }
 
   /** Font size of the bottom-left corner (.corner-talk), in texture pixels. */

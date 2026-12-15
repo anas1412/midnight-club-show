@@ -82,6 +82,14 @@ export function pierGlass(k: Kit, pixels: number): MirrorProp {
   silver.environmentIntensity = 1;
   const glass = s.add(g, s.pane(right), silver, { z: 0.121, cast: false });
   data(glass).dynamic = true;
+  // Under snapshot rendering the frame's render passes must be the same in every frame as in the
+  // recorded one (Babylon's ObjectRenderer renders every listed target then for that reason). The
+  // reflection is listed only while the glass is an active mesh (Scene._evaluateSubMesh gathers a
+  // material's render targets), so a glass leaving or entering the view added or dropped a pass and
+  // the recorded bundles were replayed into the wrong passes (WebGPU: renderBundles not compatible
+  // with the pierGlass and TileMaskTexture passes). Always selected, it is listed in every frame;
+  // the room hidden (show) disables it, and that change records again.
+  glass.alwaysSelectAsActiveMesh = true;
   // three's Reflector drew the whole scene but itself. Babylon's default (no list) is the meshes the
   // main camera sees, which misses what is behind it; a predicate is re-run at every render.
   reflection.renderListPredicate = (m: AbstractMesh) => m !== glass;

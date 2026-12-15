@@ -188,10 +188,12 @@ export class Remotes {
     if (r.seat) { m.seatHeight = r.seat.y; m.tailCurl = r.seat.tail; m.seatWidth = r.seat.width; }
     m.gazeYaw = far?.gazeYaw ?? 0;
     m.gazePitch = far?.gazePitch ?? 0;
-    if (!r.shown) return;
+    // Placed even while hidden: their voice comes from their head (babylon/net/index.ts). Posed only when seen.
     g.root.position.set(r.x, r.floor, r.z);
     Quaternion.RotationYawPitchRollToRef(r.yaw, 0, 0, turned);
     g.root.rotationQuaternion!.copyFrom(turned);
+    g.root.computeWorldMatrix(true);
+    if (!r.shown) return;
     g.update(dt, m);
   }
 }
