@@ -272,7 +272,7 @@ function getNextState(supportInfo: Support): typeof state {
   }
   return 'IN_AIR';
 }
-// From the sample, unchanged but for types.
+// From the sample, but for types and gravity on the ground (see ON_GROUND).
 function getDesiredVelocity(deltaTime: number, supportInfo: Support, orientation: Quaternion, currentVelocity: Vector3): Vector3 {
   state = getNextState(supportInfo);
   wantJump = false;
@@ -299,6 +299,14 @@ function getDesiredVelocity(deltaTime: number, supportInfo: Support, orientation
       outputVelocity.scaleInPlace(horizLen);
     }
     outputVelocity.addInPlace(supportInfo.averageSurfaceVelocity);
+    // Gravity on the ground too (not in the sample), toward the surface only: its part across the
+    // support normal, so it never slows a walk up or down a slope. The controller counts the
+    // character supported up to keepDistance + keepContactTolerance (0.15 m) above a surface, so with
+    // no pull a walker coming off a slope onto flat ground stays up to 0.15 m in the air (measured,
+    // Phase 0: the Fox at 0.147 m over the landing, its head then caught under the floor above).
+    // The solver stops the pull at the surface, so it only closes that gap.
+    const n = supportInfo.averageSurfaceNormal;
+    outputVelocity.addInPlace(n.scale(characterGravity.dot(n) * deltaTime));
     return outputVelocity;
   }
   const u = Math.sqrt(2 * characterGravity.length() * jumpHeight);
