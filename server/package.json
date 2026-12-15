@@ -1,0 +1,19 @@
+{
+  "name": "midnight-movie-club-signal",
+  "private": true,
+  "version": "1.0.0",
+  "description": "PeerJS signalling server for Midnight Movie Club: lets browsers find each other before they talk directly.",
+  "type": "module",
+  "main": "index.mjs",
+  "scripts": {
+    "start": "node index.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "4.22.3",
+    "peer": "1.0.2",
+    "ws": "8.23.2"
+  }
+}

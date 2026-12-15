@@ -9,6 +9,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "signal": "npm --prefix server start",
     "deploy": "vercel deploy --prod --yes"
   },
   "dependencies": {

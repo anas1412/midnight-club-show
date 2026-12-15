@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Net harness</title>
+  <style>body { font: 13px/1.4 monospace; margin: 12px; } pre { white-space: pre-wrap; }</style>
+</head>
+<body>
+  <!--
+    The room's networking without the house: the real Session, a pretend guest that reports
+    its position fifteen times a second, and a log. Open it in several tabs of `npm run dev`
+    (http://127.0.0.1:5173/tests/net-harness.html?want=1) and drive it from the console or a
+    test through `window.net`. Not part of the build.
+  -->
+  <pre id="out"></pre>
+  <script type="module" src="./net-harness.ts"></script>
+</body>
+</html>

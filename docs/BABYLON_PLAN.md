@@ -69,6 +69,82 @@ Use Playwright with Chromium. The tests drive the game through the debug handle 
 
 Files: `src/net/*`, `api/`, a new `server/` for signalling. None of it touches the engine.
 
+### Phase 1b results (2026-12-15)
+
+#### What changed
+
+- **Our own broker, `server/`:** PeerJS's `peer` 1.0.2 behind Express, with a `/health` endpoint.
+  - It accepts WebSocket and HTTP requests only from origins in `ALLOWED_ORIGINS`.
+  - `alive_timeout` is 75 s. A hidden tab with no WebRTC link can send its heartbeat as little as once a minute, so the timeout must be longer than that.
+  - Deploy files: `Dockerfile`, `fly.toml`. Run locally with `npm --prefix server ci`, then `npm run signal` (port 9000).
+- **Client broker choice, `src/net/broker.ts`:**
+  - `VITE_PEER_SERVER` names our broker. The client checks it with `GET <server>/peerjs/id` (4 s timeout, answer kept for 20 s). If the variable is unset or the server doesn't answer, it uses PeerJS's public broker.
+  - Anyone looking for a room checks every broker that answers, the room's own first. So a room opened on the public broker while ours was down is still found.
+  - The page sends the first check while the house loads.
+- **Reconnects, `src/net/session.ts` and new `src/net/rejoin.ts`:**
+  - **Returning key.** Each tab gets a secret, sent with `pick` as `k`. A guest whose link drops knocks again and asks for its own guest with the same key. The host takes the new link in place of the old one, even before it notices the old one died.
+  - **Same path for a lost link and a lost host.** Every guest knocks first. If nobody answers, the guests claim the room's name in line order, one 8 s turn apart. A guest's turn starts only after it has seen the name free, so the order holds when a crashed host's name expires late. The broker lets only one browser hold a name, so two claiming at once is harmless. The way back in gives up after 120 s.
+  - **Broker line repaired in place.** If the line to the broker drops, links between browsers are left alone, and a 2 s watchdog calls `peer.reconnect()`. It also runs at once on `online`, `visibilitychange` and `resume`.
+  - **Room moved while the host was away.** If the old host reconnects and finds its room name taken (someone took the room over while it was away), it walks back in as a guest.
+  - **Two bugs fixed that threw guests out of the room:**
+    - A blip on the line to the broker (`network` error).
+    - A call to someone who had just left (`peer-unavailable`, which PeerJS reports on the whole peer).
+
+    Both errors used to destroy the guest's peer.
+- **Protocol:** `PROTOCOL` 12 → 13. `pick` now carries `k`. An older copy of the game is still told to refresh, as before.
+- **Harness:** `tests/net-harness.html` runs the real `Session` with no 3D scene, exposed as `window.net` (`host`, `join`, `status`, `dropHostLink`). Open it on the dev server at `/tests/net-harness.html?want=<guest>`. It is not part of the build.
+
+#### What was verified
+
+- **Unit tests:** `npm test` gives 110 passing. Of those, 15 new `tests/session.test.ts` cases run real `Session` objects on an in-memory fake of PeerJS and the broker, modelled on the PeerJS 1.5.5 and `peer` 1.0.2 source. They cover:
+  - a drop seen by one side
+  - a drop seen by both sides
+  - 20 s without network
+  - a broker line drop
+  - stray broker errors
+  - the host closing the page
+  - the host crashing: the takeover lands between 75 and 90 s
+  - `giveHost`
+  - the old host coming back after the room moved
+  - a tab asleep for 60 s and for 7 s
+  - fallback to the public broker
+
+  `tests/rejoin.test.ts` covers the line-order rules. Breaking the returning key or the error handling on purpose makes the matching tests fail.
+- **Real browsers:** four tabs of the built-in browser (Chromium) on the harness, Vite dev with `VITE_PEER_SERVER=http://127.0.0.1:9000/`, our server on :9000.
+  - **Guest drop:** the guest's WebRTC link was closed with `RTCPeerConnection.close()`. The guest was back as the same guest (1) 46 ms later, on a new peer id, hearing the others' positions again. The host saw it leave for 44 ms.
+  - **Broker killed mid-room:** positions kept flowing and the host's line read `lost`. After a restart the host had its room name back within 515 ms, and a fourth tab joined.
+  - **Host tab closed:**
+    - The pane sent no goodbye, so this tested the crash path.
+    - About 10 s after the close, the guests' silence detection fired. The first in line (1) held the room's name 385 ms after that, and guests 2 and 3 were back as themselves within 150 ms.
+    - The broker log shows the name leaving and being claimed again.
+  - **Fallback:** with our server stopped, a new room opened on the public broker in 1.5 s and a guest found it there.
+- **Not verified:**
+  - Two separate machines, mobile, and real sleep. "Sleep" was simulated in the unit tests by pausing a browser's timers and cutting its network.
+  - The public broker's own name-expiry time.
+  - `server/` running on Fly.io: nothing was deployed.
+
+#### What you must do
+
+1. **Fly.io account:** create one at https://fly.io and add a card. Without a card the trial stops machines after 5 minutes. One `shared-cpu-1x` 256 MB machine running all the time costs $2.19/month, which the Free plan's $5 monthly usage covers.
+2. **Install flyctl, then from `server/`:**
+   - Set `app` and `primary_region` in `fly.toml`. It says `cdg` (Paris); use the region nearest your players.
+   - Run `fly launch --no-deploy --copy-config`, then `fly deploy`. `fly launch` has been reported to rewrite parts of an existing `fly.toml`, so check `git diff server/fly.toml` before deploying.
+   - Check `https://<app>.fly.dev/health`.
+3. **Origins:** if the game is served from anywhere other than https://midnight-movie-club.vercel.app, add those origins to `ALLOWED_ORIGINS` in `fly.toml`. Vercel preview URLs are not listed, so previews fall back to the public broker.
+4. **Vercel:** set the environment variable `VITE_PEER_SERVER=https://<app>.fly.dev/` for Production (and Preview if you add those origins), then redeploy. Vite builds the value in at build time.
+5. Play a room on the deployed site and check `game.session.brokerName === 'own'` in the console.
+
+#### For the two-browser tests (1a)
+
+Cases to add in `e2e/`:
+
+- Join, then `net.dropHostLink()` (harness) or the same through `game.session` in the game. Assert the same guest number within 5 s and fresh positions on every side.
+- Close the host's page with `page.close({ runBeforeUnload: true })`, and also kill its context. Assert the next guest in line hosts within 15 s and everyone keeps their guest number.
+- Kill and restart the local broker process mid-room. Assert positions keep flowing, then a new page can join.
+- Start with no broker running. Assert `brokerName === 'public'` and that a second page joins. Needs internet; mark it optional in CI.
+
+Unverified: whether Playwright's `context.setOffline(true)` cuts WebRTC data channels. Check it before relying on it. `dropHostLink()` and killing the broker are known to work.
+
 ## Phase 2: the new structure (one agent, after the spike passes)
 
 A fresh `src/` laid out for agents working in parallel. Each folder is owned by one workstream in phase 3.
