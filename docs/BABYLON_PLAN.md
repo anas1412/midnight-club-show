@@ -136,19 +136,37 @@ Files: `src/net/*`, `api/`, a new `server/` for signalling. None of it touches t
   - Two separate machines, mobile, and real sleep. "Sleep" was simulated in the unit tests by pausing a browser's timers and cutting its network.
   - The public broker's own name-expiry time.
   - The Worker running on Cloudflare: nothing was deployed, so everything above ran on local `wrangler dev`.
-  - Whether the Workers Free plan asks for a card: Cloudflare's docs don't say.
+  - Whether the Workers Free plan asks for a card. No Cloudflare page I read says either way: the [Workers pricing page](https://developers.cloudflare.com/workers/platform/pricing/) says only "By default, users have access to the Workers Free plan", and the sign-up page wasn't read. That SQLite-backed Durable Objects are on the free plan *is* stated: "Workers Free plan: Only Durable Objects with SQLite storage backend are available" ([Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/); [changelog, 2025-04-07](https://developers.cloudflare.com/changelog/2025-04-07-durable-objects-free-tier/)).
   - Fallback against the Worker version: not rerun, since the client's fallback code is unchanged since it passed against the Node version.
 
 #### What you must do
 
-1. **Cloudflare login:** in `server/`, run `npm ci`, then `npx wrangler login`. It opens a Cloudflare sign-in page in your browser; use the account that holds the TURN key.
-2. **Deploy:** `npm run deploy` in `server/`. It prints the Worker's address, `https://midnight-movie-club-signal.<your-subdomain>.workers.dev`. If Cloudflare asks for a workers.dev subdomain first, pick one.
-3. **Check it:**
-   - `curl https://<address>/health` should answer `{"ok":true}`.
-   - `npm run check -- https://<address> --origin=https://midnight-movie-club.vercel.app` should report all 11 checks passing, the origin refusal included.
-4. **Origins:** if the game is served from anywhere other than https://midnight-movie-club.vercel.app, add those origins to `ALLOWED_ORIGINS` in `wrangler.jsonc` and deploy again. Vercel preview URLs are not listed, so previews fall back to the public broker.
-5. **Vercel:** set the environment variable `VITE_PEER_SERVER=https://<address>/` for Production (and Preview if you add those origins), then redeploy. Vite builds the value in at build time.
-6. Play a room on the deployed site and check `game.session.brokerName === 'own'` in the console.
+Nothing has been logged into, created or deployed. From the repository root, in PowerShell:
+
+1. **Install and sign in** (opens a Cloudflare sign-in page; use the account that holds the TURN key):
+   ```powershell
+   npm --prefix server ci
+   ```
+   ```powershell
+   cd server; npx wrangler login
+   ```
+2. **Deploy** (still in `server/`). It prints the Worker's address, `https://midnight-movie-club-signal.<your-subdomain>.workers.dev`. If Cloudflare asks for a workers.dev subdomain first, pick one.
+   ```powershell
+   npx wrangler deploy
+   ```
+3. **Check it** (replace `<address>`): `{"ok":true}` from the first, and all 11 checks passing from the second.
+   ```powershell
+   curl.exe https://<address>/health
+   ```
+   ```powershell
+   node check.mjs https://<address> --origin=https://midnight-movie-club.vercel.app
+   ```
+4. **Origins:** if the game is served from anywhere other than https://midnight-movie-club.vercel.app, add those origins to `ALLOWED_ORIGINS` in `server/wrangler.jsonc` and deploy again. Vercel preview URLs are not listed, so previews fall back to the public broker.
+5. **Point the game at it** (from the repository root; it asks for the value, `https://<address>/`). Vite builds the value in at build time, so it takes effect on the next deploy of `main`:
+   ```powershell
+   vercel env add VITE_PEER_SERVER production
+   ```
+6. After that deploy, play a room on the site and check `game.session.brokerName` in the console: it should be `'own'`.
 
 #### For the two-browser tests (1a)
 
