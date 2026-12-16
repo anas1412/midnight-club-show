@@ -29,16 +29,23 @@
 
   const frames = [];
   window.__frameLog = frames;
-  let last = 0;
+  // One rAF loop can have several callbacks per displayed frame (the engine's render loop and the
+  // audio engine's updater both animate themselves). Callbacks given the same timestamp are one
+  // displayed frame: their CPU time and draws add up, and only the first starts a new interval.
+  let lastT = 0, cur = null;
   const raf = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (cb) => raf((t) => {
+    if (!cur || cur.t !== t) {
+      cur = { t, at: performance.now(), interval: lastT ? t - lastT : 0, cpu: 0, draws: 0, bundleDraws: 0, executeBundles: 0, bundleReplays: 0 };
+      lastT = t;
+      frames.push(cur);
+      if (frames.length > 4000) frames.splice(0, 1000);
+    }
     counts.draws = 0; counts.bundleDraws = 0; counts.executeBundles = 0; counts.bundleReplays = 0;
     const start = performance.now();
     cb(t);
-    const cpu = performance.now() - start;
-    frames.push({ at: start, interval: last ? start - last : 0, cpu, draws: counts.draws, bundleDraws: counts.bundleDraws, executeBundles: counts.executeBundles, bundleReplays: counts.bundleReplays });
-    if (frames.length > 4000) frames.splice(0, 1000);
-    last = start;
+    cur.cpu += performance.now() - start;
+    cur.draws += counts.draws; cur.bundleDraws += counts.bundleDraws; cur.executeBundles += counts.executeBundles; cur.bundleReplays += counts.bundleReplays;
   });
 
   const stat = (xs) => {

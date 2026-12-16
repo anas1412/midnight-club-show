@@ -199,8 +199,7 @@ export async function buildHouse(scene: Scene, quality: Quality, bounceFrom: Bou
   // is compiled again for it (the reflected camera and its clip plane are shader defines: measured,
   // 36 of the house's 156 PBR shaders while it drew the whole scene), so the cinema is left out.
   const upstairs = new Set<AbstractMesh>(cinemaMeshes);
-  const glass = hall.mirror.glass;
-  hall.mirror.reflection.renderListPredicate = (m: AbstractMesh) => m !== glass && !upstairs.has(m);
+  hall.mirror.exclude(upstairs);
   const at = (eye: Vector3) => () => air.update({ eye, doorOpen: 0, showLevel: 0 });
   const cinemaEye = new Vector3(0, UP + 1.6, 0), hallEye = new Vector3((HALL.x0 + HALL.x1) / 2, 1.6, (HALL.z0 + HALL.z1) / 2);
   // The street is captured from the middle of the garden path at eye height, the door shut, seeing

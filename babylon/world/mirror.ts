@@ -18,6 +18,13 @@ export interface MirrorProp {
   glass: Mesh;
   /** The reflection: every mesh of the scene but the glass itself, until the house narrows it to what the glass faces (world/index.ts). */
   reflection: MirrorTexture;
+  /** Leaves these meshes out of the reflection (the room upstairs, which is behind the glass). */
+  exclude(meshes: Iterable<AbstractMesh>): void;
+  /**
+   * Draws the reflection when `on`, or leaves the last one in the glass without drawing (as three's
+   * Reflector does while it does not refresh). Returns whether that changed.
+   */
+  setActive(on: boolean): boolean;
   /** Sets the height of the reflected picture, in pixels. */
   setPixels(pixels: number): void;
   /** Sets the reflection's plane from where the glass now is: call once the glass is placed (buildHouse does). */
@@ -91,13 +98,39 @@ export function pierGlass(k: Kit, pixels: number): MirrorProp {
   // the room hidden (show) disables it, and that change records again.
   glass.alwaysSelectAsActiveMesh = true;
   // three's Reflector drew the whole scene but itself. Babylon's default (no list) is the meshes the
-  // main camera sees, which misses what is behind it; a predicate is re-run at every render.
-  reflection.renderListPredicate = (m: AbstractMesh) => m !== glass;
+  // main camera sees, which misses what is behind it. The list is chosen per render, as with
+  // renderListPredicate, but without that property's bug: Babylon 9.40's ObjectRenderer.prepareRenderList
+  // clears renderList and repushes it on every predicate render, and the observed push from length 0
+  // fires _renderListHasChanged, which marks every submesh in the scene light-dirty (measured: all
+  // materials rebuilt their defines and looked up their effects every frame, ~9,000 createEffect
+  // calls in 3 s and 10-15 ms CPU a frame). getCustomRenderList is read per render and touches nothing.
+  const leftOut = new Set<AbstractMesh>([glass]);
+  const none: AbstractMesh[] = [];
+  let active = true;
+  reflection.forceLayerMaskCheck = true;
+  reflection.getCustomRenderList = () => {
+    if (!active) return none;
+    const out: AbstractMesh[] = [];
+    for (const m of scene.meshes) if (!leftOut.has(m)) out.push(m);
+    return out;
+  };
+  // An empty list still runs the reflection's pass, so under snapshot rendering its place in the
+  // frame stays as recorded; do not clear the target then, so the glass keeps the last picture (as
+  // three's Reflector leaves its target alone while it does not refresh) instead of going black.
+  reflection.onClearObservable.add((engine) => {
+    if (active) engine.clear(reflection.clearColor ?? scene.clearColor, true, true, true);
+  });
 
   return {
     object: g,
     glass,
     reflection,
+    exclude(meshes) { for (const m of meshes) leftOut.add(m); },
+    setActive(on) {
+      if (on === active) return false;
+      active = on;
+      return true;
+    },
     setPixels(tall) { reflection.resize({ width: widthFor(tall), height: tall }); },
     place() {
       const world = glass.computeWorldMatrix(true);

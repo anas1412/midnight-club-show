@@ -14,6 +14,7 @@
 // STANDARD mode keeps uniform buffers updated, so the house runs in STANDARD mode (babylon/main.ts).
 import { type Scene, type Vector3 } from '@babylonjs/core';
 import { smoothstep } from '../../src/core/math';
+import { UP } from '../../src/world/layout';
 import { FRONT, INNER } from '../../src/world/street';
 import type { Exterior } from './exterior';
 import type { HouseLights } from './lights';
@@ -40,7 +41,7 @@ export interface Atmosphere {
 }
 
 export function atmosphere(_scene: Scene, _lights: HouseLights, room: Room, hall: Hall, street: Exterior): Atmosphere {
-  let indoors = 0, roomShown: boolean | null = null, hallShown: boolean | null = null, streetShown: boolean | null = null;
+  let indoors = 0, roomShown: boolean | null = null, hallShown: boolean | null = null, streetShown: boolean | null = null, mirrorShown: boolean | null = null;
   return {
     get indoors() { return indoors; },
     update({ eye, doorOpen, showLevel }) {
@@ -54,10 +55,13 @@ export function atmosphere(_scene: Scene, _lights: HouseLights, room: Room, hall
       indoors = smoothstep(FRONT + 0.4, INNER - 0.3, eye.z);
       const showRoom = indoors > 0.001, showHall = indoors > 0.001 || doorOpen > 0.001;
       const showStreet = indoors < 0.999 || doorOpen > 0.001;
-      const changed = showRoom !== roomShown || showHall !== hallShown || showStreet !== streetShown;
+      // The mirror is only worth drawing from in the hall, not up in the cinema (src/main.ts).
+      const showMirror = indoors > 0.01 && smoothstep(UP + 0.3, UP + 1.4, eye.y) < 0.99;
+      const changed = showRoom !== roomShown || showHall !== hallShown || showStreet !== streetShown || showMirror !== mirrorShown;
       if (showRoom !== roomShown) { room.show(showRoom); roomShown = showRoom; }
       if (showHall !== hallShown) { hall.show(showHall); hallShown = showHall; }
       if (showStreet !== streetShown) { street.show(showStreet); streetShown = showStreet; }
+      if (showMirror !== mirrorShown) { hall.mirror.setActive(showMirror); mirrorShown = showMirror; }
       return changed;
     },
   };
