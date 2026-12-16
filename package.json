@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "signal": "npm --prefix server run dev",
+    "visitors": "node scripts/visitors.mjs",
     "deploy": "vercel deploy --prod --yes"
   },
   "dependencies": {

@@ -2,6 +2,7 @@ import type { DataConnection, MediaConnection, Peer } from 'peerjs';
 import { brokers, type Broker } from './broker';
 import { loadPeer } from './peer-loader';
 import { hasRelay, iceServers } from './relay';
+import { reportVisit } from './visits';
 import { Rejoin, type Outcome, type Step } from './rejoin';
 import { isMessage, newKey, pickFree, PROTOCOL, roomCode, successors, type GuestState, type Message } from './protocol';
 
@@ -150,6 +151,7 @@ export class Session {
       this.code = roomCode();
       try {
         await this.claim(epoch);
+        this.noteIn();
         return this.code;
       } catch (e) {
         // 'held': someone holds this code already, so another is made.
@@ -213,7 +215,21 @@ export class Session {
     this.on.closed(reason);
   }
 
+  /** The room this browser has told our server it is in, or '' (see `reportVisit`). */
+  private reported = '';
+  private noteIn(): void {
+    if (this.reported === this.code) return;
+    this.noteOut();
+    this.reported = this.code;
+    reportVisit('join', this.code, this.isHost);
+  }
+  private noteOut(): void {
+    if (this.reported) reportVisit('leave', this.reported, this.isHost);
+    this.reported = '';
+  }
+
   close(): void {
+    this.noteOut();
     this.epoch++;
     clearTimeout(this.timer);
     this.endCalls();
@@ -602,6 +618,7 @@ export class Session {
       this.everyone = new Set([...data.taken, data.you]);
       this.ids = new Map(data.ids);
       this.on.note('');
+      this.noteIn();
       this.on.assigned(data.you);
       this.on.show(data.show);
       this.tuned = data.channel;
