@@ -11,6 +11,12 @@
   },
   // SQLite-backed: the only kind of Durable Object on the Workers Free plan.
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Broker"] }],
+  // Workers Logs: the worker's own lines (who connects, who knocks at which room), kept 7 days.
+  // Cloudflare's per-request invocation logs stay off: they would carry each PeerJS token.
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": false }
+  },
   "vars": {
     // Pages allowed to use this broker, comma-separated. Empty: any origin, for local use only.
     "ALLOWED_ORIGINS": "https://midnight-movie-club.vercel.app"

@@ -37,6 +37,32 @@ const origins = (env) => (env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.tri
 /** Whether a page from `origin` may use this broker. Requests without one (curl, health checks) may read, not register. */
 const allows = (env, origin) => { const list = origins(env); return list.length === 0 || (origin !== null && list.includes(origin)); };
 
+/** The game's names for rooms on the broker: this prefix and the room code (src/net/session.ts). */
+const ROOM = 'midnight-movie-club-';
+/** The room code a broker name stands for, or null for a guest's own random name. */
+const roomOf = (name) => (typeof name === 'string' && name.startsWith(ROOM) ? name.slice(ROOM.length) : null);
+
+/**
+ * Who uses the game, for Workers Logs (wrangler.jsonc "observability"): one line when a
+ * browser connects, one when a guest knocks at a room. Where from comes from Cloudflare's
+ * own request data, to a city and network; the IP address and the PeerJS token are left out.
+ */
+function logConnect(url, request) {
+  const id = url.searchParams.get('id');
+  const room = roomOf(id), cf = request.cf ?? {};
+  console.log(JSON.stringify({
+    event: room ? 'host' : 'connect',
+    room,
+    peer: room ? null : id,
+    country: cf.country ?? null,
+    city: cf.city ?? null,
+    region: cf.region ?? null,
+    network: cf.asOrganization ?? null,
+    asn: cf.asn ?? null,
+    browser: request.headers.get('User-Agent'),
+  }));
+}
+
 function cors(env, origin) {
   if (!origin || !allows(env, origin)) return {};
   return { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' };
@@ -49,6 +75,7 @@ export default {
     if (url.pathname === '/peerjs') {
       if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426, headers: head });
       if (!allows(env, origin)) return new Response('Origin not allowed', { status: 403, headers: head });
+      logConnect(url, request);
       // One broker for everyone: every name lives in the same object.
       return env.BROKER.get(env.BROKER.idFromName('broker')).fetch(request);
     }
@@ -118,6 +145,10 @@ export class Broker extends DurableObject {
     const dst = typeof message.dst === 'string' ? message.dst : null;
     // A LEAVE addressed to nobody is a goodbye to the broker.
     if (!dst) { if (message.type === 'LEAVE') ws.close(1000, 'left'); return; }
+    // A guest's first offer to a room is its knock (a data link, then voice: both are logged).
+    if (message.type === 'OFFER' && roomOf(dst)) {
+      console.log(JSON.stringify({ event: 'knock', room: roomOf(dst), peer: me.id, link: message.payload?.type ?? null }));
+    }
     const out = { type: message.type, src: me.id, dst, payload: message.payload };
     const there = this.holder(dst);
     if (there) {
