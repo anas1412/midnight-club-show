@@ -10,7 +10,7 @@
 //
 // Writes to data/ (ignored by git): visits.jsonl, every event ever fetched; visitors.json, the list built from them.
 
-import { execFile } from 'node:child_process';
+import { exec } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
 import { build, eventIn, merge } from './visitor-db.mjs';
 
@@ -20,10 +20,12 @@ const args = process.argv.slice(2);
 
 const saved = () => (existsSync(EVENTS) ? readFileSync(EVENTS, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
+// A fixed command line, run through the shell: on Windows npx is a .cmd script, which Node only starts that way.
+const FETCH = 'npx --yes vercel logs --json --environment production --since 1h --limit 10000 --query mmc';
+
 function fetchLogs() {
   return new Promise((resolve, reject) => {
-    execFile('npx', ['--yes', 'vercel', 'logs', '--json', '--environment', 'production', '--since', '1h', '--limit', '10000', '--query', 'mmc'],
-      { maxBuffer: 256 * 1024 * 1024 }, (err, out, errText) => (err ? reject(new Error(errText || err.message)) : resolve(out)));
+    exec(FETCH, { maxBuffer: 256 * 1024 * 1024 }, (err, out, errText) => (err ? reject(new Error(errText || err.message)) : resolve(out)));
   });
 }
 
