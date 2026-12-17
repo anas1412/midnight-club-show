@@ -38,8 +38,11 @@ describe('room protocol', () => {
     expect(isMessage({ t: 'state', s: { ...s, y: 99 } })).toBe(false);
     expect(isMessage({ t: 'welcome', you: 1, taken: ['x'], sharing: -1, host: 0, lock: false, show: false, channel: 0, ids: [] })).toBe(false);
     expect(isMessage({ t: 'hello', taken: [0, 3] })).toBe(true);
-    expect(isMessage({ t: 'pick', i: 2 })).toBe(true);
-    expect(isMessage({ t: 'pick', i: -1 })).toBe(false);
+    expect(isMessage({ t: 'pick', i: 2, k: '0123456789abcdef' })).toBe(true);
+    expect(isMessage({ t: 'pick', i: -1, k: '0123456789abcdef' })).toBe(false);
+    // An older copy of the game sends no returning key.
+    expect(isMessage({ t: 'pick', i: 2 })).toBe(false);
+    expect(isMessage({ t: 'pick', i: 2, k: 'short' })).toBe(false);
     expect(isMessage({ t: 'nonsense' })).toBe(false);
     expect(isMessage(null)).toBe(false);
   });

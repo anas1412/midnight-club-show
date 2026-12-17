@@ -9,6 +9,8 @@
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "signal": "npm --prefix server run dev",
+    "visitors": "node scripts/visitors.mjs",
     "deploy": "vercel deploy --prod --yes",
     "babylon": "vite --config vite.babylon.config.ts --host 127.0.0.1",
     "babylon:build": "vite build --config vite.babylon.config.ts",

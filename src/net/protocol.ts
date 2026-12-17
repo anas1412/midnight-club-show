@@ -16,13 +16,17 @@ export interface GuestState {
  * Goes up whenever the messages change. A host and a guest on different numbers cannot
  * understand each other, which happens when one of them has an older copy of the page open.
  */
-export const PROTOCOL = 12;
+export const PROTOCOL = 13;
 
 export type Message =
   /** Host to someone at the door: which guests are already taken. Sent again if their pick was just taken. */
   | { t: 'hello'; v?: number; taken: number[] }
-  /** Someone at the door asks to play guest `i`. */
-  | { t: 'pick'; v?: number; i: number }
+  /**
+   * Someone at the door asks to play guest `i`. `k` is a secret this browser keeps for as long
+   * as the page is open: a browser that lost its link and comes back with the same `k` gets its
+   * guest back even if the host has not noticed it was gone.
+   */
+  | { t: 'pick'; v?: number; i: number; k: string }
   /** Host to someone at the door whose copy of the game is a different version. */
   | { t: 'mismatch' }
   /** Host to a newcomer: the guest is yours, and who else is here. */
@@ -62,7 +66,8 @@ export function isMessage(v: unknown): v is Message {
   switch (m.t) {
     case 'full': case 'mismatch': return true;
     case 'hello': return Array.isArray(m.taken) && m.taken.length < 64 && m.taken.every((n) => index(n) && n >= 0);
-    case 'leave': case 'pick': return index(m.i) && m.i >= 0;
+    case 'leave': return index(m.i) && m.i >= 0;
+    case 'pick': return index(m.i) && m.i >= 0 && validKey(m.k);
     case 'handover': return index(m.to) && m.to >= 0;
     case 'swap': return index(m.from) && m.from >= 0 && index(m.to) && m.to >= 0;
     case 'join': return index(m.i) && m.i >= 0 && address(m.id);
@@ -80,6 +85,18 @@ export function isMessage(v: unknown): v is Message {
     }
     default: return false;
   }
+}
+
+/** A browser's returning secret: 16 to 64 lower-case letters and digits. */
+export function validKey(v: unknown): v is string {
+  return typeof v === 'string' && /^[a-z0-9]{16,64}$/.test(v);
+}
+
+/** A new returning secret for this browser. */
+export function newKey(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** The first guest nobody is playing, or -1 when the house is full. */

@@ -1,0 +1,19 @@
+{
+  "name": "midnight-movie-club-signal",
+  "private": true,
+  "version": "1.0.0",
+  "description": "PeerJS signalling broker for Midnight Movie Club, as a Cloudflare Worker: lets browsers find each other before they talk directly.",
+  "scripts": {
+    "dev": "wrangler dev --ip 127.0.0.1 --port 9000",
+    "deploy": "wrangler deploy",
+    "check": "node check.mjs"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1",
+    "ws": "8.23.2"
+  },
+  "type": "module"
+}

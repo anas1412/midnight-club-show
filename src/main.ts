@@ -22,6 +22,7 @@ import { SCREEN, showScreen } from './show/screen';
 import { ScreenShare } from './show/share';
 import { CHANNELS } from './show/channels';
 import { loudnessAt, Tube } from './show/tube';
+import { warm } from './net/broker';
 import { loadPeer } from './net/peer-loader';
 import { Chat } from './ui/chat';
 import { Talkers } from './ui/talkers';
@@ -1332,7 +1333,8 @@ step = (dt, time) => {
 engine.start();
 // The link for shared rooms comes in the background, once the house is up and the network is quiet.
 const whenIdle = window.requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 1500));
-whenIdle(() => void loadPeer().catch(() => { /* fetched again when a room is opened or joined */ }));
+// Our broker is asked whether it is up at the same time, so opening a room does not wait for the answer.
+whenIdle(() => { warm(); void loadPeer().catch(() => { /* fetched again when a room is opened or joined */ }); });
 
 // Handles for testing from the console.
 Object.assign(window, {

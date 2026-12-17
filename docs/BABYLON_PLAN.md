@@ -144,6 +144,105 @@ Use Playwright with Chromium. The tests drive the game through the debug handle 
 
 Files: `src/net/*`, `api/`, a new `server/` for signalling. None of it touches the engine.
 
+### Phase 1b results (2026-12-15)
+
+#### What changed
+
+- **Our own broker, `server/`:** a Cloudflare Worker with one SQLite-backed Durable Object (`worker.js`, `wrangler.jsonc`). It speaks the protocol of PeerJS's own server (`peer` 1.0.2, whose source it follows), so the PeerJS client is unchanged.
+  - **Why Cloudflare:** every host that stays awake for free wants a card (Fly.io, Koyeb, Northflank, Cloud Run's billing account). Render's free tier takes about a minute to wake. Cloudflare's Workers Free plan includes SQLite-backed Durable Objects, hibernating WebSockets wake in milliseconds, and the account already exists for the TURN relay.
+  - **Free limits:** 100,000 requests a day; incoming WebSocket messages count 20:1 ([pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)). Heartbeats are answered by the runtime's auto-response and don't wake the object. The docs don't say whether those count as requests: at worst a connected player costs about 864 a day, so about 115 players connected around the clock.
+  - **Origins:** WebSocket and HTTP requests are accepted only from origins in `ALLOWED_ORIGINS`.
+  - **Silent names:** closed after 75 s without a heartbeat, checked by an alarm every 30 s while anyone is connected. A hidden tab with no WebRTC link can send its heartbeat as little as once a minute, so the limit must be longer than that.
+  - **Two deliberate differences from `peer` 1.0.2:**
+    - An offer to a name nobody holds is answered "unavailable" at once, not after 5 s, and nothing is queued for absent names.
+    - A holder coming back with its own token while its old socket lingers is sent OPEN again.
+  - **Local:** `npm --prefix server ci`, then `npm run signal` (`wrangler dev` on 127.0.0.1:9000). `npm --prefix server run check` checks the protocol against a running broker; add `-- --sweep` for the two-minute silent-name check.
+- **Client broker choice, `src/net/broker.ts`:**
+  - `VITE_PEER_SERVER` names our broker. The client checks it with `GET <server>/peerjs/id` (4 s timeout, answer kept for 20 s). If the variable is unset or the server doesn't answer, it uses PeerJS's public broker.
+  - Anyone looking for a room checks every broker that answers, the room's own first. So a room opened on the public broker while ours was down is still found.
+  - The page sends the first check while the house loads.
+- **Reconnects, `src/net/session.ts` and new `src/net/rejoin.ts`:**
+  - **Returning key.** Each tab gets a secret, sent with `pick` as `k`. A guest whose link drops knocks again and asks for its own guest with the same key. The host takes the new link in place of the old one, even before it notices the old one died.
+  - **Same path for a lost link and a lost host.** Every guest knocks first. If nobody answers, the guests claim the room's name in line order, one 8 s turn apart. A guest's turn starts only after it has seen the name free, so the order holds when a crashed host's name expires late. The broker lets only one browser hold a name, so two claiming at once is harmless. The way back in gives up after 120 s.
+  - **Broker line repaired in place.** If the line to the broker drops, links between browsers are left alone, and a 2 s watchdog calls `peer.reconnect()`. It also runs at once on `online`, `visibilitychange` and `resume`.
+  - **Room moved while the host was away.** If the old host reconnects and finds its room name taken (someone took the room over while it was away), it walks back in as a guest.
+  - **Two bugs fixed that threw guests out of the room:**
+    - A blip on the line to the broker (`network` error).
+    - A call to someone who had just left (`peer-unavailable`, which PeerJS reports on the whole peer).
+
+    Both errors used to destroy the guest's peer.
+- **Protocol:** `PROTOCOL` 12 → 13. `pick` now carries `k`. An older copy of the game is still told to refresh, as before.
+- **Harness:** `tests/net-harness.html` runs the real `Session` with no 3D scene, exposed as `window.net` (`host`, `join`, `status`, `dropHostLink`). Open it on the dev server at `/tests/net-harness.html?want=<guest>`. It is not part of the build.
+
+#### What was verified
+
+- **Unit tests:** `npm test` gives 110 passing. Of those, 15 new `tests/session.test.ts` cases run real `Session` objects on an in-memory fake of PeerJS and the broker, modelled on the PeerJS 1.5.5 and `peer` 1.0.2 source. They cover:
+  - a drop seen by one side
+  - a drop seen by both sides
+  - 20 s without network
+  - a broker line drop
+  - stray broker errors
+  - the host closing the page
+  - the host crashing: the takeover lands between 75 and 90 s
+  - `giveHost`
+  - the old host coming back after the room moved
+  - a tab asleep for 60 s and for 7 s
+  - fallback to the public broker
+
+  `tests/rejoin.test.ts` covers the line-order rules. Breaking the returning key or the error handling on purpose makes the matching tests fail.
+- **Worker broker, `server/check.mjs` against `wrangler dev`:**
+  - All 11 protocol checks pass: health, id, OPEN, ID-TAKEN, offer and answer passed on with the sender filled in, EXPIRE for an absent name, heartbeat, holder returning with its token, name freed on close, and another site's origin refused (tested with an origin list set).
+  - `--sweep`: a silent socket was let go after 90.4 s, which is 75 s plus up to one 30 s sweep, and a heartbeating one was kept.
+  - A first sweep run failed, because I had started a second local instance on the same local database ("database is locked"). The clean rerun passed.
+- **Real browsers, against the Worker:** three and then four tabs of the built-in browser (Chromium) on the harness, Vite dev with `VITE_PEER_SERVER=http://127.0.0.1:9000/`, `wrangler dev` on :9000.
+  - **Guest drop:** back as the same guest (1) 1.8 s after its WebRTC link was closed, hearing both others.
+  - **Host tab closed:** the guests noticed the silence, guest 1 held the room's name 389 ms later, and guest 2 was back as itself 1.2 s after that.
+  - **Broker killed hard and replaced** with an empty one (processes stopped, local state deleted): the room carried on with no interruption, re-registered its names on the new broker, and a new tab joined it.
+  - Real PeerJS clients stayed registered past the 75 s limit, so the heartbeat auto-response keeps them alive.
+- **Deployed (2026-12-15):** https://midnight-movie-club-signal.anas-bassoumi.workers.dev, version `b5869b83`.
+  - `/health` answers 200 in 0.47 s. Another origin gets 403.
+  - `check.mjs` with the site's origin: all 11 checks pass.
+  - `--sweep`: a silent name was let go after 100.8 s, and a heartbeating one was kept.
+  - Not yet tried with real browsers on the live site: the game uses the Worker only after this branch reaches `main`.
+- **Real browsers, against the first Node version** (`peer` 1.0.2, since replaced; the client code is the same): four tabs, same setup.
+  - **Guest drop:** the guest's WebRTC link was closed with `RTCPeerConnection.close()`. The guest was back as the same guest (1) 46 ms later, on a new peer id, hearing the others' positions again. The host saw it leave for 44 ms.
+  - **Broker killed mid-room:** positions kept flowing and the host's line read `lost`. After a restart the host had its room name back within 515 ms, and a fourth tab joined.
+  - **Host tab closed:**
+    - The pane sent no goodbye, so this tested the crash path.
+    - About 10 s after the close, the guests' silence detection fired. The first in line (1) held the room's name 385 ms after that, and guests 2 and 3 were back as themselves within 150 ms.
+    - The broker log shows the name leaving and being claimed again.
+  - **Fallback:** with our server stopped, a new room opened on the public broker in 1.5 s and a guest found it there.
+- **Not verified:**
+  - Two separate machines, mobile, and real sleep. "Sleep" was simulated in the unit tests by pausing a browser's timers and cutting its network.
+  - The public broker's own name-expiry time.
+  - Whether the Workers Free plan asks for a card. No Cloudflare page I read says either way: the [Workers pricing page](https://developers.cloudflare.com/workers/platform/pricing/) says only "By default, users have access to the Workers Free plan", and the sign-up page wasn't read. That SQLite-backed Durable Objects are on the free plan *is* stated: "Workers Free plan: Only Durable Objects with SQLite storage backend are available" ([Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/); [changelog, 2025-04-07](https://developers.cloudflare.com/changelog/2025-04-07-durable-objects-free-tier/)).
+  - Fallback against the Worker version: not rerun, since the client's fallback code is unchanged since it passed against the Node version.
+
+#### Deploy status
+
+Done on 2026-12-15, with your go-ahead:
+- `npx wrangler login` (you)
+- `npx wrangler deploy` from `server/`
+- `VITE_PEER_SERVER=https://midnight-movie-club-signal.anas-bassoumi.workers.dev/` added for Vercel **Production** with `vercel env add`
+
+Still to do:
+1. **Merge this branch into `main`,** after the gameplay tests (1a) pass on it. The next production build picks up `VITE_PEER_SERVER`; until then the live site keeps using the public broker.
+2. **Check it on the live site:** play a room and check `game.session.brokerName` in the console: it should be `'own'`.
+3. **Origins:** if the game is served from anywhere other than https://midnight-movie-club.vercel.app, add those origins to `ALLOWED_ORIGINS` in `server/wrangler.jsonc` and run `npx wrangler deploy` again from `server/`. Vercel preview URLs are not listed, and `VITE_PEER_SERVER` is not set for Preview, so previews use the public broker.
+
+To redeploy the Worker later, from `server/`: `npm ci`, `npx wrangler deploy`, then `node check.mjs https://midnight-movie-club-signal.anas-bassoumi.workers.dev --origin=https://midnight-movie-club.vercel.app`.
+
+#### For the two-browser tests (1a)
+
+Cases to add in `e2e/`:
+
+- Join, then `net.dropHostLink()` (harness) or the same through `game.session` in the game. Assert the same guest number within 5 s and fresh positions on every side.
+- Close the host's page with `page.close({ runBeforeUnload: true })`, and also kill its context. Assert the next guest in line hosts within 15 s and everyone keeps their guest number.
+- Kill and restart the local broker process mid-room. Assert positions keep flowing, then a new page can join.
+- Start with no broker running. Assert `brokerName === 'public'` and that a second page joins. Needs internet; mark it optional in CI.
+
+Unverified: whether Playwright's `context.setOffline(true)` cuts WebRTC data channels. Check it before relying on it. `dropHostLink()` and killing the broker are known to work.
+
 ## Phase 2: the new structure (one agent, after the spike passes)
 
 A fresh `src/` laid out for agents working in parallel. Each folder is owned by one workstream in phase 3.
