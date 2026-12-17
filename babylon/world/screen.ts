@@ -98,7 +98,7 @@ export function showScreen(k: Kit, lights: HouseLights, at: Vector3, yaw: number
     media: () => share?.video ?? reel.canvas,
     setBare(bare) {
       for (const child of g.getChildMeshes(true)) if (child !== picture) child.setEnabled(!bare);
-      k.changed();
+      k.rebound();
     },
     setSource(next) {
       share = next;
@@ -106,7 +106,7 @@ export function showScreen(k: Kit, lights: HouseLights, at: Vector3, yaw: number
       live = next ? new VideoTexture('share', next.video, scene, false, true, Texture.TRILINEAR_SAMPLINGMODE) : null;
       film.emissiveTexture = live ?? reel.texture;
       if (!next) { picture.scaling.set(1, 1, 1); glow.diffuse.copyFrom(REEL_TINT); glow.specular.copyFrom(REEL_TINT); }
-      k.changed();
+      k.rebound();
     },
     update(time, lvl) {
       if (share) {

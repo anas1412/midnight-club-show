@@ -55,7 +55,8 @@ export interface HouseLights {
 /**
  * A floor lamp's pool: out of the open bottom of its shade, from the bulb (1.5 m up, in the cinema,
  * over the lamp's foot) down. The shade's lower rim, 0.32 m out and 0.13 m below the bulb, opens it
- * to about 135 degrees; soft-edged, as through cloth.
+ * to about 135 degrees. Soft-edged whatever `exponent` says: PBR's physical falloff makes the cone a
+ * smooth lobe, 1/100 of its middle at the cone's edge (Babylon 9.40, exponent unused).
  */
 function lampPool(scene: Scene, name: string, x: number, z: number, shadowSize: number): { pool: SpotLight; shadow: ShadowGenerator } {
   const pool = new SpotLight(name, new Vector3(x, UP + 1.5, z), new Vector3(0, -1, 0), 2.35, 2, scene);

@@ -11,7 +11,7 @@ import {
   CharacterSupportedState, Color4, MultiMaterial, Engine, FreeCamera, MeshBuilder, HavokPlugin, PBRMaterial, PhysicsCharacterController, Quaternion, Scene,
   PhysicsRaycastResult, RegisterMaterialPlugin, StandardMaterial, SnapshotRenderingHelper, WebGPUCacheRenderPipeline, type Material, Tools, Vector3, WebGPUEngine, type AbstractMesh,
 } from '@babylonjs/core';
-import { buildColliders, buildStreetColliders } from './colliders';
+import { buildColliders, buildStreetColliders, FILTER } from './colliders';
 import { arrival } from './player/arrival';
 import { buildGuest, idle, SPECIES, Workshop, type Guest, type SpeciesId } from './characters';
 import { CAST, Hold, type PlayerBody } from './player/body';
@@ -254,7 +254,10 @@ scene.onKeyboardObservable.add(({ type, event }) => {
 // orbit round a focus that eases after the head, turned by the mouse, its spring arm cut short by the
 // house's colliders: 'follow'). One camera, so changing hands records nothing again (snapshot).
 const armRay = new PhysicsRaycastResult();
-const view = new ThirdPerson(scene, camera, (from, to) => { havok.raycast(from, to, armRay); return armRay.hasHit ? armRay.hitDistance : null; });
+// Only the house cuts the arm: a ray with no query hits every group (Havok's membership and
+// collideWith default to all), the walker's own capsule and the trigger zones with them.
+const armQuery = { membership: FILTER.HOUSE, collideWith: FILTER.HOUSE };
+const view = new ThirdPerson(scene, camera, (from, to) => { havok.raycast(from, to, armRay, armQuery); return armRay.hasHit ? armRay.hitDistance : null; });
 /** The walker's head as drawn this frame: what the camera orbits. */
 function eyeNow(): Vector3 {
   const f = drawnNow().feet;
@@ -446,6 +449,14 @@ const snapshotWanted = snapshotAsked !== '0' && engine.isWebGPU;
 const snapshot = engine.isWebGPU ? new SnapshotRenderingHelper(scene) : null;
 if (snapshot && snapshotAsked !== 'fast') engine.snapshotRenderingMode = Constants.SNAPSHOTRENDERING_STANDARD;
 let rerecords = 0;
+/**
+ * Recorded draws are replayed whatever the camera sees: the meshes drawn are the ones the frustum
+ * held when the recording was made (measured: from a corner of the cinema the paintings on the far
+ * walls were never drawn, while one in the hall below was; a prop out of view at the last recording
+ * stayed missing until the next). So while recording, every shown mesh is drawn: culling saves
+ * nothing under a replay, and a room's meshes are kept out by hiding the room (house.atmosphere).
+ */
+const cullWhileDrawing = (): void => { scene.skipFrustumClipping = !!engine.snapshotRendering || (snapshotWanted && !!snapshot); };
 /**
  * Records the draws again around `change` (meshes shown or hidden, another camera, fewer fur layers):
  * recorded draws keep the meshes they were recorded with. Each is logged, to see what costs a recording.
@@ -775,7 +786,7 @@ async function drawEveryRoom(guests: Guest[]): Promise<void> {
     // after another's (measured: 3.2 s of loading waiting room by room).
     await framesDrawn(3);
   }
-  scene.skipFrustumClipping = false;
+  cullWhileDrawing();
   camera.position.copyFrom(from);
   camera.setTarget(target);
   scene.activeCamera = active;
@@ -833,6 +844,7 @@ curtain.progress(0.9, 'Opening every room');
 await drawEveryRoom([walker, stander]);
 log('Every room drawn once: pipelines built');
 if (snapshot && snapshotWanted) {
+  cullWhileDrawing();
   snapshot.enableSnapshotRendering('start');
   log('Snapshot rendering: on,', engine.snapshotRenderingMode === Constants.SNAPSHOTRENDERING_FAST ? 'FAST' : 'STANDARD', 'mode, via SnapshotRenderingHelper');
 } else log('Snapshot rendering: off', engine.isWebGPU ? '(asked off)' : '(WebGL: not available)');
@@ -894,7 +906,7 @@ Object.assign(window, {
     /** Every guest the Babylon build can build (?walker=<id>), so checks cover all of them without listing any. */
     guests: Object.keys(SPECIES),
     get snapshot() { return engine.snapshotRendering; },
-    setSnapshot(on: boolean) { if (!snapshot) return false; if (on && !engine.snapshotRendering) snapshot.enableSnapshotRendering('api'); if (!on && engine.snapshotRendering) snapshot.disableSnapshotRendering('api'); return engine.snapshotRendering; },
+    setSnapshot(on: boolean) { if (!snapshot) return false; if (on && !engine.snapshotRendering) { scene.skipFrustumClipping = true; snapshot.enableSnapshotRendering('api'); } if (!on && engine.snapshotRendering) { snapshot.disableSnapshotRendering('api'); scene.skipFrustumClipping = false; } return engine.snapshotRendering; },
     camera: (mode: 'view' | 'follow') => useCamera(mode),
     /** Fixes the measuring camera at `from` looking at `at`, as the game's game.shot() does. On the street (the title, and walking out) the arrival frames that camera every frame, over this shot. */
     shot(from: [number, number, number], at: [number, number, number]) { camera.position.set(...from); camera.setTarget(new Vector3(...at)); useCamera('view'); },

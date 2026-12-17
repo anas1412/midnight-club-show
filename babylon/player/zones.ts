@@ -54,7 +54,11 @@ interface Zone<K extends ZoneKind = ZoneKind> {
 
 export class Zones {
   private zones: Zone[] = [];
-  private byShape = new Map<PhysicsShape, Zone>();
+  /**
+   * Each zone by its body: Babylon's pointProximity reports the body it found (result.body) and leaves
+   * result.shape unset (measured, 9.40), so a lookup by shape found no zone and no prop answered E.
+   */
+  private byBody = new Map<PhysicsBody, Zone>();
   private found = new Map<ZoneKind, Zone[]>();
   private result = new ProximityCastResult();
   private point = new Vector3();
@@ -89,7 +93,7 @@ export class Zones {
     body.shape = shape;
     const zone: Zone<K> = { kind, value, shape, x: at.x, z: at.z, open, group: GROUP[kind] };
     this.zones.push(zone as unknown as Zone);
-    this.byShape.set(shape, zone as unknown as Zone);
+    this.byBody.set(body, zone as unknown as Zone);
   }
 
   /** The zones of `kind` the walker's feet were in at the last update(), nearest first. */
@@ -126,7 +130,7 @@ export class Zones {
       // Ask again with each zone found set aside, until none is left: every zone of the kind the feet are in.
       for (;;) {
         plugin.pointProximity(query, this.result);
-        const zone = this.result.hasHit && this.result.shape ? this.byShape.get(this.result.shape) : undefined;
+        const zone = this.result.hasHit && this.result.body ? this.byBody.get(this.result.body) : undefined;
         if (!zone || hits.includes(zone)) break;
         hits.push(zone);
         zone.shape.filterMembershipMask = 0;

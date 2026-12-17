@@ -7,7 +7,7 @@ import { FIXTURES, LAYOUT, UP, WALL, WELL } from '../../src/world/layout';
 import { translate, worldUV, type Place } from '../render/geometry';
 import { mergeStatic } from '../render/merge';
 import { bookshelf, armchair, futon, gramophone, wingback, type GramophoneProp } from './furniture';
-import { nightWindow, portrait, projector, type ProjectorProp } from './fixtures';
+import { framed, nightWindow, painting, projector, type Painting, type ProjectorProp } from './fixtures';
 import { lamp, type LampProp } from './lamp';
 import type { HouseLights } from './lights';
 import { PALETTE, type Kit, type Prop } from './kit';
@@ -133,10 +133,11 @@ export function buildRoom(k: Kit, lights: HouseLights): Room {
   const lamps = lights.lamps.map((_, i) => lamp(k, lights, i));
   const gram = gramophone(k), set = tv(k, lights), proj = projector(k);
   // Sconces either side of the screen and either side of the projector; the chandelier from the rose.
-  // The club's film stills (fixtures.ts portrait()), each under its picture lamp.
-  const hang: [number, number, number, number][] = [[-W, 1.7, 1.55, Math.PI / 2], [-W, 2.0, 2.3, Math.PI / 2], [-W, 1.65, 3.05, Math.PI / 2], [W, 1.75, 0.55, -Math.PI / 2], [W, 2.02, 3.0, -Math.PI / 2], [2.6, 1.85, D, Math.PI]];
+  // The paintings (fixtures.ts painting()), each under its picture lamp: three upright ones close
+  // together on the window wall, the two wide ones on the opposite wall, the wave by the projector.
+  const hang: [Painting, number, number, number, number][] = [['pearl', -W, 1.7, 1.55, Math.PI / 2], ['scream', -W, 1.95, 2.3, Math.PI / 2], ['kiss', -W, 1.65, 3.05, Math.PI / 2], ['starrynight', W, 1.75, 0.55, -Math.PI / 2], ['nightwatch', W, 1.9, 3.0, -Math.PI / 2], ['wave', 2.6, 1.85, D, Math.PI]];
   const lit = fittings(k, lights, 'cinema', group, ({ sconce, chandelier, picture }) => {
-    for (const [x, y, z, yaw] of hang) picture(x, y, z, yaw);
+    for (const [which, x, y, z, yaw] of hang) picture(x, y, z, yaw, framed(which));
     sconce(-3.1, -D, 0);
     sconce(3.1, -D, 0);
     sconce(-1.5, D, Math.PI);
@@ -157,7 +158,7 @@ export function buildRoom(k: Kit, lights: HouseLights): Room {
   at(nightWindow(k, Math.PI / 2), group, -W, 1.75, -1.3, Math.PI / 2);
   at(proj.object, group, 0, 2.42, D, Math.PI);
 
-  hang.forEach(([x, y, z, yaw], i) => at(portrait(k, i, i % 2 === 1), group, x, y, z, yaw));
+  hang.forEach(([which, x, y, z, yaw], i) => at(painting(k, which, i % 2 === 1), group, x, y, z, yaw));
   mergeStatic(group);
   return room;
 }

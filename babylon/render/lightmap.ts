@@ -269,18 +269,22 @@ async function drawAtlas(scene: Scene, a: LightAtlas): Promise<Float32Array> {
  * and adds the drawings up: light adds, and a shader holds only so many lights. On WebGPU that is 8
  * (Babylon's GetSupportedSimultaneousLights: a uniform buffer each, 12 to a shader stage); the
  * lights past it are left out of the drawing with only a console warning, so a cinema of 24 bulbs
- * baked in one drawing came out lit by 8 of them, its chandelier dark.
+ * baked in one drawing came out lit by 8 of them, its chandelier dark. Every other light in the scene
+ * is off for each drawing: one left on (the screen's and TV's glows, the clusters) holds a shader
+ * slot, and a batch's own lights then fall past the 8 with no warning at all (Babylon warns only
+ * when a material asks for more than the engine holds), about 3 bulbs a batch in the cinema.
  */
 async function drawLit(scene: Scene, a: LightAtlas, lights: readonly Light[]): Promise<Float32Array> {
   const on = lights.filter((l) => l.intensity > 0);
   const room = GetSupportedSimultaneousLights(scene, a.material.maxSimultaneousLights);
-  const was = new Map(lights.map((l) => [l, l.isEnabled(false)]));
+  const every = [...new Set([...scene.lights, ...lights])];
+  const was = new Map(every.map((l) => [l, l.isEnabled(false)]));
   const sum = new Float32Array(a.atlas.width * a.atlas.height * 4);
   try {
     // At least one drawing, for where a surface is (alpha) when no light is on.
     for (let from = 0; from === 0 || from < on.length; from += room) {
       const batch = new Set(on.slice(from, from + room));
-      for (const l of lights) l.setEnabled(batch.has(l));
+      for (const l of every) l.setEnabled(batch.has(l));
       const px = await drawAtlas(scene, a);
       for (let i = 0; i < sum.length; i += 4) {
         sum[i] += px[i]; sum[i + 1] += px[i + 1]; sum[i + 2] += px[i + 2];

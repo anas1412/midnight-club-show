@@ -122,8 +122,8 @@ export async function buildHouse(scene: Scene, quality: Quality, bounceFrom: Bou
   const tex = surfaces(scene);
   const mats = createMaterials(scene, tex), hallMats = createMaterials(scene, tex);
   const still: Material[] = [];
-  let dirty = false;
-  const kit: Kit = { scene, s: new Shapes(scene), mats, changed: () => { dirty = true; }, still: (m) => { still.push(m); } };
+  let dirty = false, rebound = false;
+  const kit: Kit = { scene, s: new Shapes(scene), mats, changed: () => { dirty = true; }, rebound: () => { rebound = true; }, still: (m) => { still.push(m); } };
 
   const lights = houseLights(scene, quality.shadowSize);
   const hallKit: Kit = { ...kit, mats: hallMats };
@@ -327,11 +327,13 @@ export async function buildHouse(scene: Scene, quality: Quality, bounceFrom: Bou
     screenSize: SCREEN,
     pickable: (m) => m.isPickable && m.isEnabled(),
     sync() {
-      if (!dirty) return;
-      dirty = false;
-      // Only FAST snapshot mode needs a new recording for a light or material change: STANDARD mode
-      // still updates every uniform buffer (Babylon docs, WebGPU snapshot rendering). WebGPU only.
-      if (engine instanceof WebGPUEngine && engine.snapshotRendering && engine.snapshotRenderingMode === Constants.SNAPSHOTRENDERING_FAST) engine.snapshotRenderingReset();
+      if (!dirty && !rebound) return;
+      // A value changed: only FAST snapshot mode needs a new recording, STANDARD still updates every
+      // uniform buffer (Babylon docs, WebGPU snapshot rendering). A binding or a mesh changed
+      // (Kit.rebound()): both modes do, the recorded bind groups and meshes are the old ones. WebGPU only.
+      const record = rebound || engine.snapshotRenderingMode === Constants.SNAPSHOTRENDERING_FAST;
+      dirty = rebound = false;
+      if (engine instanceof WebGPUEngine && engine.snapshotRendering && record) engine.snapshotRenderingReset();
     },
     freeze() {
       for (const m of still) m.freeze();

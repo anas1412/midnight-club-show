@@ -25,7 +25,7 @@
 // builders' own output in a right-handed scene); VertexData made here follows the same rule, so
 // every mesh keeps Babylon's default side orientation and they merge together.
 import {
-  Mesh, MeshBuilder, Matrix, Quaternion, TransformNode, Vector2, Vector3, VertexBuffer, VertexData, type Material, type Scene,
+  Curve3, Mesh, MeshBuilder, Matrix, Quaternion, TransformNode, Vector2, Vector3, VertexBuffer, VertexData, type Material, type Scene,
 } from '@babylonjs/core';
 
 /** Where a part goes in its parent, as src's add() takes it: position, Euler angles (XYZ unless said), shadows. */
@@ -218,7 +218,17 @@ export class Shapes {
       const a = (i / tubularSegments) * arc;
       path.push(new Vector3(Math.cos(a) * radius, Math.sin(a) * radius, 0));
     }
-    return MeshBuilder.CreateTube(this.name('arc'), { path, radius: tube, tessellation: radialSegments, cap: Mesh.NO_CAP }, this.scene);
+    // Closed at both ends: a bent rod seen end on is solid metal, not an open pipe.
+    return MeshBuilder.CreateTube(this.name('arc'), { path, radius: tube, tessellation: radialSegments, cap: Mesh.CAP_ALL }, this.scene);
+  }
+
+  /**
+   * A round rod along a cubic Bézier from `a` to `d` (control points `b`, `c`), closed at both ends:
+   * a bent arm whose ends sit exactly where its parts join.
+   */
+  curve(a: Vector3, b: Vector3, c: Vector3, d: Vector3, tube: number, sides: number, steps = 24): Mesh {
+    const path = Curve3.CreateCubicBezier(a, b, c, d, steps).getPoints();
+    return MeshBuilder.CreateTube(this.name('curve'), { path, radius: tube, tessellation: sides, cap: Mesh.CAP_ALL }, this.scene);
   }
 
   /** three's CapsuleGeometry(radius, length, capSegments, radialSegments): `length` is the straight part. */

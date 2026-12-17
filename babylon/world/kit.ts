@@ -17,6 +17,13 @@ export interface Kit {
    */
   changed(): void;
   /**
+   * Called when what is drawn changed, not only its values: a texture swapped in a material, a mesh
+   * shown or hidden. Recorded draws keep the bind groups and meshes they were recorded with in both
+   * snapshot modes (Babylon's own Texture.updateURL resets the snapshot for that, texture.ts), so
+   * House.sync() has them recorded again whatever the mode.
+   */
+  rebound(): void;
+  /**
    * Registers a material that never changes, to be frozen (House.freeze()). Not a PBR material: each
    * binds the scene's environment strength, which follows the house's lighting from frame to frame.
    */

@@ -40,9 +40,10 @@ export interface Fittings {
 const BULB = 36;
 /**
  * A picture lamp's light at full, candela: a small tube behind a brass hood, its reflector throwing it
- * down onto the canvas. Chosen, not measured: enough that a still reads at twice the wall round it.
+ * down onto the canvas. At 12 the canvas's middle burnt to white at exposure 4 (screenshots,
+ * 2026-12-17); 4 keeps the painting's own colours and still lifts it off the wall round it.
  */
-const PICTURE = 12;
+const PICTURE = 4;
 /** How far each bulb's light reaches before the clustered system leaves it out, metres. */
 const REACH = 6;
 /** The chandelier's candle bulbs. */
@@ -65,7 +66,7 @@ function bulbLight<L extends Light>(lights: HouseLights, room: RoomName, parent:
  * A room's light fittings, all on one switch (setLevel). `place` hangs them: it is given the sconce and
  * chandelier makers, each fitting built at a place in `parent`, its bulbs in `room`'s light.
  */
-export function fittings(k: Kit, lights: HouseLights, room: RoomName, parent: TransformNode, place: (make: { sconce(x: number, z: number, yaw: number, y?: number): void; chandelier(x: number, z: number, ceiling: number): void; picture(x: number, y: number, z: number, yaw: number): void }) => void): Fittings {
+export function fittings(k: Kit, lights: HouseLights, room: RoomName, parent: TransformNode, place: (make: { sconce(x: number, z: number, yaw: number, y?: number): void; chandelier(x: number, z: number, ceiling: number): void; picture(x: number, y: number, z: number, yaw: number, frame: { w: number; h: number }): void }) => void): Fittings {
   const { s, mats, scene } = k;
   const brass = mats.brass;
   // Pleated silk shades lit from inside: warm cloth, never white (as the floor lamps' shades).
@@ -114,9 +115,14 @@ export function fittings(k: Kit, lights: HouseLights, room: RoomName, parent: Tr
     for (let i = 0; i < CANDLES; i++) {
       const a = (i / CANDLES) * Math.PI * 2;
       const cx = Math.cos(a), cz = Math.sin(a);
-      // The arm: a half ring from the bowl's foot out to the socket, opening upward.
-      s.add(c, s.torus(0.14, 0.008, 6, 16, Math.PI), brass, { x: cx * 0.14, y: -DROP + 0.12, z: cz * 0.14, ry: -a, rx: Math.PI, cast: false });
+      // The arm, in its own radial plane: out of the bowl's lower flank (its profile is 0.05 m out at
+      // 0.02 up, 0.11 at 0.1: the rod starts inside it), down in a swan neck, and straight up into
+      // the socket's foot (0.12 up), each end buried in what it joins.
+      const out = (r: number, y: number): Vector3 => new Vector3(cx * r, -DROP + y, cz * r);
+      s.add(c, s.curve(out(0.06, 0.06), out(0.2, 0.0), out(0.28, -0.07), out(0.28, 0.13), 0.008, 8), brass, { cast: false });
+      // The socket, and a drip cup under it where the arm comes up.
       s.add(c, s.cylinder(0.016, 0.02, 0.05, 10), brass, { x: cx * 0.28, y: -DROP + 0.145, z: cz * 0.28, cast: false });
+      s.add(c, s.cylinder(0.028, 0.012, 0.012, 14), brass, { x: cx * 0.28, y: -DROP + 0.118, z: cz * 0.28, cast: false });
       const at = new Vector3(cx * 0.28, -DROP + 0.22, cz * 0.28);
       s.add(c, s.cylinder(0.035, 0.06, 0.085, 20, true), shade, { x: at.x, y: at.y + 0.01, z: at.z, cast: false });
       // The shade spans 0.0325 m below the bulb to 0.0525 above, 0.06 out at the bottom and 0.035 at the top.
@@ -124,18 +130,23 @@ export function fittings(k: Kit, lights: HouseLights, room: RoomName, parent: Tr
     }
     all.push({ object: c, lights: bulbs });
   };
-  // --- Picture lamps: a brass hood on an arm above a framed still (fixtures.ts portrait(), 0.58 m
-  // high in a 0.055 m moulding), lighting it from above as a gallery's would, so each still reads
-  // on the lamplit wall. Placed at the picture's middle, facing out from its wall.
-  const picture = (x: number, y: number, z: number, yaw: number): void => {
+  // --- Picture lamps: a brass hood on an arm above a framed painting (fixtures.ts painting()),
+  // lighting it from above as a gallery's would, so each reads on the lamplit wall. Placed at the
+  // painting's middle, facing out from its wall; `frame` is its outer size, the hood about as wide.
+  const picture = (x: number, y: number, z: number, yaw: number, frame: { w: number; h: number }): void => {
     const g = s.group(parent, { x, y, z, ry: yaw }, 'pictureLamp');
-    s.add(g, s.turned([[0, 0], [0.03, 0], [0.032, 0.008], [0, 0.012]], 16), brass, { y: 0.42, rx: Math.PI / 2, cast: false });
-    s.add(g, s.cylinder(0.007, 0.007, 0.16, 8), brass, { y: 0.44, z: 0.075, rx: Math.PI / 2 - 0.25, cast: false });
-    s.add(g, s.cylinder(0.032, 0.032, 0.36, 18), brass, { y: 0.46, z: 0.15, rz: Math.PI / 2, cast: false });
-    s.add(g, s.box(0.34, 0.006, 0.026), flame, { y: 0.428, z: 0.15, cast: false });
-    // From under the hood toward the canvas's middle, wide enough for the whole frame.
-    const at = new Vector3(0, 0.43, 0.15);
-    const light = bulbLight(lights, room, g, new SpotLight('pictureLamp', at, new Vector3(0, 0.012, 0).subtract(at).normalize(), 1.5, 2, scene));
+    const top = frame.h / 2, hood = Math.min(0.6, frame.w * 0.7);
+    s.add(g, s.turned([[0, 0], [0.03, 0], [0.032, 0.008], [0, 0.012]], 16), brass, { y: top + 0.075, rx: Math.PI / 2, cast: false });
+    s.add(g, s.cylinder(0.007, 0.007, 0.16, 8), brass, { y: top + 0.095, z: 0.075, rx: Math.PI / 2 - 0.25, cast: false });
+    s.add(g, s.cylinder(0.032, 0.032, hood, 18), brass, { y: top + 0.115, z: 0.15, rz: Math.PI / 2, cast: false });
+    s.add(g, s.box(hood - 0.02, 0.006, 0.026), flame, { y: top + 0.083, z: 0.15, cast: false });
+    // From under the hood toward the canvas's middle. Under PBR's physical falloff a spot's cone is a
+    // smooth lobe, 1/100 of its middle at `angle` (pbrDirectLightingFalloffFunctions, Babylon 9.40;
+    // `exponent` unused): a cone the frame's size left its edges near that and burnt its middle
+    // white. Nearly a half space keeps a painting's corners at about half its middle, as a gallery's
+    // lamp washes a canvas, and lights a little of the wall round it.
+    const at = new Vector3(0, top + 0.085, 0.15);
+    const light = bulbLight(lights, room, g, new SpotLight('pictureLamp', at, new Vector3(0, 0.012, 0).subtract(at).normalize(), Math.PI * 0.95, 1, scene));
     strength.set(light, PICTURE);
     all.push({ object: g, lights: [light] });
   };

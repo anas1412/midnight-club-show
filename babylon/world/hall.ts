@@ -10,7 +10,7 @@ import { DOORWAY, HALL, MIRROR, STAIRS, UP, WELL } from '../../src/world/layout'
 import { data, euler } from '../render/geometry';
 import { mergeStatic } from '../render/merge';
 import { RUNNER } from '../render/textures';
-import { portrait } from './fixtures';
+import { framed, painting, type Painting } from './fixtures';
 import { phoneTable } from './furniture';
 import { PALETTE, type Kit } from './kit';
 import { pierGlass, type MirrorProp } from './mirror';
@@ -104,10 +104,10 @@ export function buildHall(k: Kit, lights: HouseLights, mirrorPixels: number): Ha
   bulb.intensity = 0;
   lights.clusters.hall.addLight(bulb);
   // A pair of sconces on the back wall, facing the door: the hall's wall light, as the cinema's.
-  // Pictures on the left wall either side of the mirror, and one on the back wall, each under its picture lamp.
-  const hangs: [number, number, number, number][] = [[x0, 1.75, 0.2, Math.PI / 2], [x0, 1.7, 3.0, Math.PI / 2], [2.45, 1.75, z0, 0]];
+  // Paintings on the left wall either side of the mirror, and one on the back wall, each under its picture lamp.
+  const hangs: [Painting, number, number, number, number][] = [['monalisa', x0, 1.75, 0.2, Math.PI / 2], ['venus', x0, 1.7, 3.0, Math.PI / 2], ['gothic', 2.45, 1.75, z0, 0]];
   const sconces = fittings(k, lights, 'hall', group, ({ sconce, picture }) => {
-    for (const [x, y, z, yaw] of hangs) picture(x, y, z, yaw);
+    for (const [which, x, y, z, yaw] of hangs) picture(x, y, z, yaw, framed(which));
     sconce(-1.2, z0, 0);
     sconce(1.6, z0, 0);
   });
@@ -124,8 +124,8 @@ export function buildHall(k: Kit, lights: HouseLights, mirrorPixels: number): Ha
     },
   };
 
-  hangs.forEach(([x, y, z, yaw], i) => {
-    const p = portrait(k, 7 + i, i === 1);
+  hangs.forEach(([which, x, y, z, yaw], i) => {
+    const p = painting(k, which, i === 1);
     p.parent = group;
     p.position.set(x, y, z);
     p.rotationQuaternion = euler(0, yaw, 0);

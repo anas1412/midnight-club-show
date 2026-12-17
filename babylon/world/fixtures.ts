@@ -1,12 +1,11 @@
 // The things fixed to the house's walls (src/world/props/fixtures.ts): the front door, the
-// cinema's window onto the night, the portraits, and the projector on its shelf.
-import { Animation, Color3, Quaternion, Vector3, type Mesh, type TransformNode } from '@babylonjs/core';
+// cinema's window onto the night, the paintings, and the projector on its shelf.
+import { Animation, Color3, Quaternion, Texture, Vector3, type Mesh, type TransformNode } from '@babylonjs/core';
 import { DOOR, DOORWAY } from '../../src/world/layout';
 import { data, euler } from '../render/geometry';
 import { pbr } from '../render/materials';
 import { mergeStatic } from '../render/merge';
 import { nightCanvases } from '../render/canvases';
-import { filmStill } from '../render/stills';
 import { nightViewMaterial } from '../render/shaders';
 import { PALETTE, type Kit } from './kit';
 
@@ -120,30 +119,64 @@ export function nightWindow(k: Kit, yaw: number): TransformNode {
   for (const y of [-H / 4, H / 4]) s.add(g, s.rbox(W, 0.03, 0.035, 0.006), frame, { y, z: 0.04 });
   s.add(g, s.rbox(W + 0.34, 0.05, 0.2, 0.012), frame, { y: -H / 2 - 0.11, z: 0.09 });
 
+  // The sill stands out to SILL_FRONT; the rod holds the curtains clear in front of it, as a rod's
+  // brackets do, so the cloth falls past the sill's ends instead of through them.
+  const SILL_FRONT = 0.09 + 0.2 / 2, FOLDS = 0.05, HANG = SILL_FRONT + FOLDS / 2 + 0.03;
   const cloth = mats.velvet(PALETTE.green);
-  s.add(g, s.cylinder(0.016, 0.016, W + 0.9, 10), mats.brass, { y: H / 2 + 0.24, z: 0.13, rz: Math.PI / 2 });
-  const curtain = s.drape(0.5, H + 0.75, 5, 0.05);
+  s.add(g, s.cylinder(0.016, 0.016, W + 0.9, 10), mats.brass, { y: H / 2 + 0.24, z: HANG, rz: Math.PI / 2 });
+  for (const side of [-1, 1]) s.add(g, s.rbox(0.02, 0.02, HANG, 0.004), mats.brass, { x: side * (W / 2 + 0.4), y: H / 2 + 0.24, z: HANG / 2 });
+  const curtain = s.drape(0.5, H + 0.75, 5, FOLDS);
   const finial = s.turned([[0, 0], [0.03, 0.01], [0.036, 0.04], [0.02, 0.07], [0, 0.075]], 12);
   for (const side of [-1, 1]) {
-    s.add(g, curtain, cloth, { x: side * (W / 2 + 0.14), y: H / 2 + 0.23, z: 0.13 });
-    s.add(g, finial, mats.brass, { x: side * (W / 2 + 0.47), y: H / 2 + 0.24, z: 0.13, rz: side * -Math.PI / 2 });
+    s.add(g, curtain, cloth, { x: side * (W / 2 + 0.14), y: H / 2 + 0.23, z: HANG });
+    s.add(g, finial, mats.brass, { x: side * (W / 2 + 0.47), y: H / 2 + 0.24, z: HANG, rz: side * -Math.PI / 2 });
   }
   return g;
 }
 
-/** A framed still from one of the club's films (render/stills.ts). `seed` picks the film. */
-export function portrait(k: Kit, seed: number, gilt: boolean): TransformNode {
+/**
+ * The paintings on the house's walls: famous old masters, every one public domain (each checked on
+ * Wikimedia Commons, 2026-12-17, licence "Public domain"), so the walls hold pictures a guest knows.
+ * Each is a JPEG in babylon/public/paintings/, 1280 px on its long side (sharp from a step away),
+ * loaded with mipmaps. `aspect` is the image's width over its height: the frame takes the painting's
+ * own shape, about 0.3 m² of canvas whatever its shape.
+ */
+export const PAINTINGS = {
+  starrynight: { aspect: 1.2636 }, nightwatch: { aspect: 1.2296 }, wave: { aspect: 1.4866 },
+  pearl: { aspect: 0.8445 }, scream: { aspect: 0.8055 }, kiss: { aspect: 0.9961 },
+  monalisa: { aspect: 0.6711 }, venus: { aspect: 1.592 }, gothic: { aspect: 0.8289 },
+} as const;
+export type Painting = keyof typeof PAINTINGS;
+/** The canvas's area, m², and the moulding's width, m. */
+const CANVAS = 0.3, MOULD = 0.055;
+
+/** A painting's canvas size, metres. */
+export function canvasSize(which: Painting): { w: number; h: number } {
+  const a = PAINTINGS[which].aspect;
+  return { w: Math.sqrt(CANVAS * a), h: Math.sqrt(CANVAS / a) };
+}
+
+/** A painting's frame, outside the moulding, metres. */
+export function framed(which: Painting): { w: number; h: number } {
+  const { w, h } = canvasSize(which);
+  return { w: w + 2 * MOULD, h: h + 2 * MOULD };
+}
+
+/** A framed painting, its face at +Z, its middle at the origin. */
+export function painting(k: Kit, which: Painting, gilt: boolean): TransformNode {
   const { s, mats, scene } = k;
-  const g = s.group(null, {}, 'portrait');
-  const W = 0.46, H = 0.58, t = 0.055;
+  const g = s.group(null, {}, 'painting');
+  const { w: W, h: H } = canvasSize(which), t = MOULD;
   const mould = gilt ? mats.brass : mats.wood(PALETTE.walnut, 0.9);
   for (const side of [-1, 1]) {
     s.add(g, s.rbox(t, H + t * 2, 0.04, 0.012), mould, { x: side * (W / 2 + t / 2), z: 0.02 });
     s.add(g, s.rbox(W, t, 0.04, 0.012), mould, { y: side * (H / 2 + t / 2), z: 0.02 });
   }
-  // A still from one of the club's films, its title on a brass plate in the mount (render/stills.ts).
+  const picture = new Texture(`${import.meta.env.BASE_URL}paintings/${which}.jpg`, scene, { noMipmap: false, samplingMode: Texture.TRILINEAR_SAMPLINGMODE });
+  picture.wrapU = picture.wrapV = Texture.CLAMP_ADDRESSMODE;
+  picture.anisotropicFilteringLevel = 8;
   // Varnished oil: a soft sheen, not a matt print.
-  const paint = pbr(scene, `portrait${seed}`, { map: filmStill(scene, seed), roughness: 0.45 });
+  const paint = pbr(scene, `painting ${which}`, { map: picture, roughness: 0.45 });
   s.add(g, s.plane(W, H), paint, { z: 0.012, cast: false });
   return g;
 }
