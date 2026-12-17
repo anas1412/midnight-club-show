@@ -33,11 +33,13 @@ export interface TvProp extends Prop {
 }
 
 /**
- * The picture's light at full: a period tube of about 100 cd/m² at white, showing the channels'
- * dim, lamplit streams at about a third of white. Neither number is measured: the tube's white is a
- * typical figure for a CRT set, and the picture itself cannot be read (see the top).
+ * The picture's light at full, cd/m², set against the room's own lamps (the picture itself cannot be
+ * read, see the top). Measured in the cinema, linear light on the armchair 1.5 m from the set: the
+ * lamps give 0.018; at 30 the set added 0.11 and washed the room phosphor-blue. At 5 it adds about
+ * as much as the lamps on the nearest chair and floor, and a few percent on the far walls: a lit
+ * set in a lamplit room, the lamps still the room's light.
  */
-const NITS = 30;
+const NITS = 5;
 /** The tube's white: a cool phosphor white, the same projector-lamp white as the screen's reel (screen.ts). */
 const PHOSPHOR = lin(0xdfe6ff);
 
@@ -70,8 +72,10 @@ export function tv(k: Kit, lights: HouseLights): TvProp {
   const pane = s.add(g, glass, paneMat.material, { x: -0.2, y: 0.64, z: 0.2505, cast: false, receive: false });
   data(pane).dynamic = true;
   // The picture's light: a rectangle the glass's size, just in front of the pane, facing the room.
-  const glow = new RectAreaLight('tvGlow', new Vector3(-0.2, 0.64, 0.253), SW, SH, scene);
-  glow.parent = g;
+  // Babylon's rectangle light shines along its own -Z (ltcHelperFunctions: points on its +Z side get
+  // nothing), so it hangs from a node turned half round, its -Z out of the glass.
+  const glow = new RectAreaLight('tvGlow', Vector3.Zero(), SW, SH, scene);
+  glow.parent = s.group(g, { x: -0.2, y: 0.64, z: 0.253, ry: Math.PI }, 'tvGlowFacing');
   glow.diffuse = PHOSPHOR.clone();
   glow.specular = PHOSPHOR.clone();
   glow.intensity = 0;

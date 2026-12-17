@@ -64,8 +64,9 @@ export function showScreen(k: Kit, lights: HouseLights, at: Vector3, yaw: number
   const film = pbr(scene, 'film', { color: lin(0xcfcabd), roughness: 0.95, emissive: Color3.White(), emissiveMap: reel.texture, emissiveIntensity: 0 });
 
   // The picture's light: a rectangle the picture's size, just in front of it, facing the room.
-  const glow = new RectAreaLight('screenGlow', new Vector3(0, Y, 0.075), W, H, scene);
-  glow.parent = g;
+  // Babylon's rectangle light shines along its own -Z (as the TV's, tv.ts): turned half round to face the seats.
+  const glow = new RectAreaLight('screenGlow', Vector3.Zero(), W, H, scene);
+  glow.parent = s.group(g, { y: Y, z: 0.075, ry: Math.PI }, 'screenGlowFacing');
   glow.diffuse = REEL_TINT.clone();
   glow.specular = REEL_TINT.clone();
   glow.intensity = 0;
