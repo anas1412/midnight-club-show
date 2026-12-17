@@ -8,13 +8,14 @@ import HavokPhysics from '@babylonjs/havok';
 import havokWasm from '@babylonjs/havok/lib/esm/HavokPhysics.wasm?url';
 import {
   KeyboardEventTypes, Constants, EasingFunction, SineEase,
-  CharacterSupportedState, Color4, MultiMaterial, Engine, FollowCamera, FreeCamera, MeshBuilder, HavokPlugin, PBRMaterial, PhysicsCharacterController, Quaternion, Scene,
-  PhysicsRaycastResult, RegisterMaterialPlugin, StandardMaterial, SnapshotRenderingHelper, WebGPUCacheRenderPipeline, type Material, Tools, Vector3, WebGPUEngine, type AbstractMesh, type FollowCameraMouseWheelInput, type FollowCameraPointersInput,
+  CharacterSupportedState, Color4, MultiMaterial, Engine, FreeCamera, MeshBuilder, HavokPlugin, PBRMaterial, PhysicsCharacterController, Quaternion, Scene,
+  PhysicsRaycastResult, RegisterMaterialPlugin, StandardMaterial, SnapshotRenderingHelper, WebGPUCacheRenderPipeline, type Material, Tools, Vector3, WebGPUEngine, type AbstractMesh,
 } from '@babylonjs/core';
 import { buildColliders, buildStreetColliders } from './colliders';
 import { arrival } from './player/arrival';
 import { buildGuest, idle, SPECIES, Workshop, type Guest, type SpeciesId } from './characters';
 import { CAST, Hold, type PlayerBody } from './player/body';
+import { ThirdPerson } from './player/thirdPerson';
 import { Zones } from './player/zones';
 import { Dressing } from './player/dressing';
 import { Interact, type Spot } from './player/interact';
@@ -36,7 +37,7 @@ import { mountUI } from './ui';
 import { mountNetwork, type Network } from './net';
 import { DOOR, HALL, STAIR_PATH, STANDING, UP } from '../src/world/layout';
 import { INNER } from '../src/world/street';
-import { LENS, RUN, VIEW, WALK } from '../src/player/tuning';
+import { LENS, RUN, WALK } from '../src/player/tuning';
 import type { Action } from '../src/core/bindings';
 
 const params = new URLSearchParams(location.search);
@@ -248,81 +249,31 @@ scene.onKeyboardObservable.add(({ type, event }) => {
   if (event.code === 'Space') wantJump = true;
   if (event.code === 'KeyC') useCamera(cameraMode === 'view' ? 'follow' : 'view');
 });
-// Two cameras: the fixed measuring view (the same shot as the three.js build), and Babylon's
-// FollowCamera on the walker, which eases after it on its own and takes the mouse and wheel through
-// its own inputs, set from the game's camera (src/player/tuning.ts VIEW):
-// - the anchor is where the game's arm is fixed, over the head; it follows the walker's place but not
-//   their turning, so the mouse sets the camera's world bearing as in the game (FollowCamera measures
-//   rotationOffset from its target's heading, and the walker turns to where the camera looks);
-// - mouse across: VIEW.yawPerPixel radians per pixel, the game's way round;
-// - mouse up and down: FollowCamera raises the camera by a height, not an angle. The game's pitch
-//   rate and limits are turned into heights at the game's starting arm length;
-// - wheel: one step is VIEW.zoomStep metres, between VIEW.nearest and VIEW.zoomMax. FollowCamera has
-//   no first person: the arm stops at VIEW.nearest;
-// - the game's spring arm: the camera never ends up behind a wall. Each frame a Havok ray goes from
-//   the head toward where the camera wants to be, against the house's colliders, and the arm is cut
-//   short VIEW.armMargin before the first hit, eased in and out at the game's rates (below).
-const anchor = MeshBuilder.CreateBox('followAnchor', { size: 0.01 }, scene);
-anchor.isVisible = false; anchor.isPickable = false;
-// Where it starts does not matter: arm() snaps it to its place before it is first used.
-const follow = new FollowCamera('follow', Vector3.Zero(), scene, anchor);
-follow.inputs.removeByType('FollowCameraKeyboardMoveInput'); // the arrow keys walk, as in the game
-// What the player asks for with the mouse and wheel; follow.radius and heightOffset are that, cut short by the arm.
-const wanted = { radius: VIEW.zoom, height: VIEW.zoom * Math.sin(VIEW.pitch) };
-const HEIGHT = { min: VIEW.zoom * Math.sin(VIEW.pitchMin), max: VIEW.zoom * Math.sin(VIEW.pitchMax) };
-follow.radius = wanted.radius; follow.heightOffset = wanted.height;
-// Where round the walker it starts is the arrival's (way.bearing), set as it takes over from the street.
-const pointers = follow.inputs.attached.pointers as FollowCameraPointersInput;
-pointers.angularSensibilityX = -1 / Tools.ToDegrees(VIEW.yawPerPixel);
-pointers.axisYControlHeight = true;
-pointers.angularSensibilityY = 1 / (VIEW.pitchPerPixel * VIEW.zoom * Math.cos(VIEW.pitch));
-(follow.inputs.attached.mousewheel as FollowCameraMouseWheelInput).wheelPrecision = VIEW.zoomStep;
-follow.fov = camera.fov; follow.minZ = camera.minZ; follow.maxZ = camera.maxZ;
-let armLength = 1, set = { radius: follow.radius, height: follow.heightOffset };
-const armRay = new PhysicsRaycastResult(), armTo = new Vector3();
-/**
- * The game's spring arm on Babylon's FollowCamera. FollowCamera reads its inputs, tells
- * onAfterCheckInputsObservable, then moves toward its target: the arm goes in between, so the
- * player's change and the cut are in the same frame.
- */
-/** `snap`: straight to its place instead of gliding there, as the game's FollowCamera.snap(). */
-function arm(dt: number, snap: boolean): void {
-  // The arm's fixed point, over the walker's head; the hidden anchor is never drawn, so nothing else
-  // computes its world matrix.
-  const p = controller.getPosition();
-  anchor.position.set(p.x, p.y - controller.footOffset + walker.eye, p.z);
-  anchor.computeWorldMatrix(true);
-  // The inputs changed follow.radius and heightOffset since the last frame: those changes are the player's.
-  wanted.radius = Math.min(VIEW.zoomMax, Math.max(VIEW.nearest, wanted.radius + follow.radius - set.radius));
-  wanted.height = Math.min(HEIGHT.max, Math.max(HEIGHT.min, wanted.height + follow.heightOffset - set.height));
-  const bearing = Tools.ToRadians(follow.rotationOffset), from = anchor.position;
-  armTo.set(from.x + Math.sin(bearing) * wanted.radius, from.y + wanted.height, from.z + Math.cos(bearing) * wanted.radius);
-  const length = Vector3.Distance(from, armTo);
-  havok.raycast(from, armTo, armRay);
-  const reach = armRay.hasHit ? Math.max(0, armRay.hitDistance - VIEW.armMargin) / length : 1;
-  armLength = snap ? reach : armLength + (reach - armLength) * (1 - Math.exp(-(reach < armLength ? VIEW.armIn : VIEW.armOut) * dt));
-  follow.radius = wanted.radius * armLength; follow.heightOffset = wanted.height * armLength;
-  set = { radius: follow.radius, height: follow.heightOffset };
-  if (snap) {
-    follow.position.set(from.x + Math.sin(bearing) * follow.radius, from.y + follow.heightOffset, from.z + Math.cos(bearing) * follow.radius);
-    follow.setTarget(from);
-  }
+// One camera, placed two ways: by a shot (the street's, the props', the measuring view: cameraMode
+// 'view'), or by the game's third-person camera on the walker (player/thirdPerson.ts: exactly on its
+// orbit round a focus that eases after the head, turned by the mouse, its spring arm cut short by the
+// house's colliders: 'follow'). One camera, so changing hands records nothing again (snapshot).
+const armRay = new PhysicsRaycastResult();
+const view = new ThirdPerson(scene, camera, (from, to) => { havok.raycast(from, to, armRay); return armRay.hasHit ? armRay.hitDistance : null; });
+/** The walker's head as drawn this frame: what the camera orbits. */
+function eyeNow(): Vector3 {
+  const f = drawnNow().feet;
+  return new Vector3(f.x, f.y + walker.eye, f.z);
 }
-follow.onAfterCheckInputsObservable.add(() => arm(engine.getDeltaTime() / 1000, false));
+// Babylon updates the active camera after the frame's physics steps and before onBeforeRender: the
+// walker is drawn where drawnNow() says, which is already known then.
+camera.onAfterCheckInputsObservable.add(() => { if (cameraMode === 'follow') view.update(engine.getDeltaTime() / 1000, eyeNow()); });
 // The three.js build's look: environment light, ACES tone mapping, bloom and grade (look.ts). ?look=0 leaves it off.
 // Leaning in to watch (show/lean.ts): its gliding camera takes the look with the others.
 const lean = new Lean({ scene, screen: house.screen, canvas, rerecord: (why, change) => rerecord(why, change) });
-const look = params.get('look') !== '0' ? applyLook(scene, [camera, follow, lean.camera], { ...QUALITY, ambientOcclusion: QUALITY.ambientOcclusion && !allBaked }) : null;
+const look = params.get('look') !== '0' ? applyLook(scene, [camera, lean.camera], { ...QUALITY, ambientOcclusion: QUALITY.ambientOcclusion && !allBaked }) : null;
 let cameraMode: 'view' | 'follow' = 'view';
-/** `snap`: the FollowCamera straight to its place; false lets it glide there from where it was put (the street's camera, walking in). */
+/** `snap`: the follow camera straight to its place; false lets it ease on from where it is (view.glideFrom). */
 function useCamera(mode: 'view' | 'follow', snap = true): void {
   cameraMode = mode;
-  // A different camera means different recorded draws.
-  rerecord('camera', () => {
-    scene.activeCamera = mode === 'view' ? camera : follow;
-    // Only the camera in use takes the mouse and wheel; the measuring view takes neither.
-    if (mode === 'follow') { follow.attachControl(true); arm(0, snap); } else follow.detachControl();
-  });
+  // Only following does the mouse and wheel turn the view.
+  view.enabled = mode === 'follow' && !lean.leaning;
+  if (mode === 'follow' && snap) view.snap(eyeNow());
 }
 
 // A scripted walker steers like a player holding a key toward the next point of STAIR_PATH: it
@@ -424,15 +375,17 @@ scene.onAfterPhysicsObservable.add(() => {
   const dt = scene.getPhysicsEngine()!.getTimeStep();
   if (!dt) return;
   // Held (seated, at the mirror or a prop, easing onto or off a seat): the Hold places the controller, nothing walks it.
-  if (hold.active) { speedNow = 0; return; }
+  if (hold.active) { speedNow = 0; steppedTo(); return; }
   const down = new Vector3(0, -1, 0);
   const support = controller.checkSupport(dt, down);
-  // The sample turns the character with the camera; here it turns to the direction asked for.
+  // The sample turns the character with the camera; here it walks the way asked for at once, and
+  // turns to face it at the game's rate (src/player/controller.ts: damp 11), never in one jump.
   const dir = wantedDirection();
-  if (dir.lengthSquared() > 0) yaw = Math.atan2(dir.x, dir.z);
+  const heading = dir.lengthSquared() > 0 ? Math.atan2(dir.x, dir.z) : yaw;
+  if (dir.lengthSquared() > 0) yaw += angleDelta(yaw, heading) * damp(11, dt);
   // Standing, the arrival may turn them: to the street's camera, down the hall, back to the camera.
   else if (way.facing !== null) yaw += angleDelta(yaw, way.facing) * damp(6, dt);
-  Quaternion.FromEulerAnglesToRef(0, yaw, 0, characterOrientation);
+  Quaternion.FromEulerAnglesToRef(0, heading, 0, characterOrientation);
   inputDirection.set(0, 0, dir.lengthSquared() > 0 ? 1 : 0);
   const desiredLinearVelocity = getDesiredVelocity(dt, support, characterOrientation, controller.getVelocity());
   controller.setVelocity(desiredLinearVelocity);
@@ -442,7 +395,45 @@ scene.onAfterPhysicsObservable.add(() => {
   if (route.length && performance.now() - routeStart > 30000) finishRoute(false);
   const v = controller.getVelocity();
   speedNow = Math.hypot(v.x, v.z);
+  steppedTo();
 });
+
+// Where the walker is drawn. Physics moves them in fixed 1/60 s steps (LOCKSTEP), as many a frame as
+// the frame's time holds: 0, 1 or 2 at frame rates other than 60, so drawn where the last step left
+// them they stood still one frame and leapt the next. They are drawn between the last two steps
+// instead, as far on as the frame is into the next one: a step's time later, always moving evenly.
+// What moves them outside a step (a seat, a prop, a place()) is drawn where it put them, at once.
+const drawn = { feet: new Vector3(), yaw: 0 };
+const step = { from: new Vector3(), to: new Vector3(), fromYaw: 0, toYaw: 0 };
+/** Physics time left over after this frame's steps, ms: how far the frame is into the next step. */
+let leftover = 0;
+let stepsAhead = 0, stepsTaken = 0, stepsMiscounted = false;
+function steppedTo(): void {
+  step.from.copyFrom(step.to); step.fromYaw = step.toYaw;
+  step.to.copyFrom(controller.getPosition()); step.toYaw = yaw;
+}
+// Babylon's lockstep (Scene.animate) keeps its leftover to itself: the same sums, before it does them.
+scene.onBeforeAnimationsObservable.add(() => {
+  const each = engine.getTimeStep();
+  let t = Math.max(Scene.MinDeltaTime, Math.min(engine.getDeltaTime(), Scene.MaxDeltaTime)) + leftover;
+  stepsAhead = Math.min(Math.floor(t / each), engine.getLockstepMaxSteps());
+  t -= stepsAhead * each;
+  leftover = Math.max(0, t);
+  stepsTaken = 0;
+});
+scene.onAfterStepObservable.add(() => stepsTaken++);
+/** The walker's feet and turn as drawn this frame. */
+function drawnNow(): { feet: Vector3; yaw: number } {
+  // The sums above and Babylon's disagreed: drawn at the last step until they agree again.
+  if (stepsTaken !== stepsAhead) { if (!stepsMiscounted) log('Drawn between steps: the steps were miscounted; drawn at the last step'); stepsMiscounted = true; leftover = 0; }
+  const p = controller.getPosition();
+  if (!p.equals(step.to) || yaw !== step.toYaw) { step.from.copyFrom(p); step.to.copyFrom(p); step.fromYaw = step.toYaw = yaw; }
+  const k = Math.min(1, leftover / engine.getTimeStep());
+  Vector3.LerpToRef(step.from, step.to, k, drawn.feet);
+  drawn.feet.y -= controller.footOffset;
+  drawn.yaw = step.fromYaw + angleDelta(step.fromYaw, step.toYaw) * k;
+  return drawn;
+}
 
 // --- Snapshot rendering (fast mode) through the helper, on WebGPU. The guest's world matrix and
 // bones change every frame: the helper pushes those to the GPU without re-recording.
@@ -476,11 +467,11 @@ const share = new ScreenShare();
 // The house's sound (show/sound.ts): Babylon's audio engine, unlocked by the title's click or key.
 const sound = await Sound.create(settings, share);
 let showLevel = 0;
-/** The view key: lean in or sit back. The FollowCamera does not take the mouse while leaning, as the game ignores it then. */
+/** The view key: lean in or sit back. The follow camera does not take the mouse while leaning, as the game ignores it then. */
 function toggleLean(): void {
   lean.toggle();
   if (cameraMode !== 'follow') return;
-  if (lean.leaning) follow.detachControl(); else follow.attachControl(true);
+  view.enabled = !lean.leaning;
 }
 // The game's UI in Babylon GUI (babylon/ui): HUD, pause screen, talkers, plates on the props.
 const ui = await mountUI(scene, engine, {
@@ -538,7 +529,6 @@ function become(g: Guest): void {
   });
   house.enter(g, g.meshes, materialsOf(g.meshes), house.bounce.roomAt(g.root.position), true);
   seating.rename();
-  if (cameraMode === 'follow') arm(0, false);
 }
 /**
  * A guest built hidden, lit by its room and casting shadows, its new clothes taking that light at
@@ -603,21 +593,20 @@ const net: Network = mountNetwork({
   channel: (i) => tv.tuneTo(i, false),
 });
 // At a prop the camera comes round from behind the guest to face it square on (src/main.ts
-// usingView): the measuring FreeCamera takes over from the FollowCamera where it is and eases to
-// the prop's shot, and back again, then hands back.
+// usingView): the camera is taken from the third-person camera where it is and eased to the
+// prop's shot, and back again, then handed back.
 let propView = 0, propCamera = false;
 const propShot = { from: new Vector3(), at: new Vector3() };
 const propFrom = { from: new Vector3(), at: new Vector3() };
 const PROP_EASE = new SineEase();
 PROP_EASE.setEasingMode(EasingFunction.EASINGMODE_EASEINOUT);
 function propCameraUpdate(dt: number): void {
-  const shot = props.shot(follow.fov, engine.getAspectRatio(follow));
+  const shot = props.shot(camera.fov, engine.getAspectRatio(camera));
   if (shot) { propShot.from.copyFrom(shot.from); propShot.at.copyFrom(shot.at); }
   if (shot && !propCamera && cameraMode === 'follow') {
     propCamera = true;
-    propFrom.from.copyFrom(follow.position); propFrom.at.copyFrom(anchor.position);
-    camera.position.copyFrom(follow.position);
-    camera.setTarget(anchor.position);
+    propFrom.from.copyFrom(camera.position); propFrom.at.copyFrom(view.focus);
+    camera.setTarget(view.focus);
     useCamera('view');
   }
   if (!propCamera) return;
@@ -631,7 +620,7 @@ function propCameraUpdate(dt: number): void {
 let time = 0;
 /** True while loading draws each room in turn (drawEveryRoom). */
 let warming = false;
-/** The camera the arrival last asked for: the FollowCamera is taken up when it asks for it, and C still switches in the house. */
+/** The camera the arrival last asked for: the follow camera is taken up when it asks for it, and C still switches in the house. */
 let wayCamera: 'street' | 'follow' = 'street';
 scene.onBeforeRenderObservable.add(() => {
   // While loading draws each room in turn (drawEveryRoom), the rooms shown and the guests' light are its own.
@@ -646,14 +635,14 @@ scene.onBeforeRenderObservable.add(() => {
   // The arrival: the street's camera, the door, the walks in and out (player/arrival.ts).
   const feet = feetNow();
   const head = new Vector3(feet.x, feet.y + walker.eye, feet.z);
-  const ended = way.update(dt, time, { feet, head, eye: scene.activeCamera!.globalPosition, armed: scene.activeCamera === follow });
-  // Its camera: the FreeCamera on the street and going out; walking in, the FollowCamera takes over
+  const ended = way.update(dt, time, { feet, head, eye: scene.activeCamera!.globalPosition, armed: cameraMode === 'follow' });
+  // Its camera: the FreeCamera on the street and going out; walking in, the follow camera takes over
   // from where the street's camera is and glides in behind (arrival.ts bearing).
-  if (way.bearing !== null) follow.rotationOffset = Tools.ToDegrees(way.bearing);
+  if (way.bearing !== null) view.yaw = way.bearing;
   if (way.camera === 'street' && cameraMode !== 'view') useCamera('view');
   else if (way.camera === 'follow' && wayCamera === 'street' && cameraMode !== 'follow') {
-    follow.position.copyFrom(camera.position);
-    useCamera('follow', false);
+    view.glideFrom(camera.position);
+    useCamera('follow');
   }
   wayCamera = way.camera;
   if (ended === 'inside') ui.state.go('room');
@@ -663,6 +652,10 @@ scene.onBeforeRenderObservable.add(() => {
   else if (way.stage !== 'house') ui.hud.setPrompt(null, null);
   const shownChanged = house.atmosphere.update({ eye: scene.activeCamera!.globalPosition, doorOpen: house.doorway.progress, showLevel });
   if (shownChanged) rerecord('shown');
+  // The player's own guest is not drawn while the camera is at their eyes (the game's
+  // controller.ts: character.group.visible = !view.inside), squeezed in a stairwell or zoomed in.
+  const atEyes = cameraMode === 'follow' && view.inside;
+  if (walker.root.isEnabled(false) === atEyes) rerecord('own guest at the eyes', () => walker.root.setEnabled(!atEyes));
   house.bounce.update();
   // Each guest lit by the bounce of the room it stands in; a new texture bound is a new recording.
   for (const g of [walker, stander, ...net.guests]) if (house.enter(g, g.meshes, materialsOf(g.meshes), house.bounce.roomAt(g.root.position))) rerecord(`${g.name} in another room`);
@@ -677,13 +670,13 @@ scene.onBeforeRenderObservable.add(() => {
   propCameraUpdate(dt);
   // Leaning in: the camera glides to the screen, then the picture alone is shown (show/lean.ts). It
   // chooses the camera drawn with, which the listener and the television's player then follow.
-  lean.update(dt, cameraMode === 'view' ? camera : follow, showLevel);
+  lean.update(dt, camera, showLevel);
   ui.hud.setWatching(lean.amount > 0.5);
   sound.listenFrom(scene.activeCamera!);
   tv.update({ dt, time, inRoom: ui.state.current === 'room' || ui.state.current === 'paused', showLevel, camera: scene.activeCamera!, bare: lean.bare });
-  const p = controller.getPosition();
-  walker.root.position.set(p.x, p.y - controller.footOffset, p.z);
-  walker.root.rotationQuaternion = Quaternion.FromEulerAngles(0, yaw, 0);
+  const shown = drawnNow();
+  walker.root.position.copyFrom(shown.feet);
+  walker.root.rotationQuaternion = Quaternion.FromEulerAngles(0, shown.yaw, 0);
   walker.root.computeWorldMatrix(true);
   // The game's Animator, fed what the game's Player feeds it: ground speed and turning rate.
   let turn = yaw - lastYaw;
@@ -694,10 +687,16 @@ scene.onBeforeRenderObservable.add(() => {
   const eye = scene.activeCamera!.globalPosition;
   // The fur's level of detail changes how many layers are drawn: in fast snapshot mode that is a
   // different recording (SnapshotRenderingHelper.updateMesh's docs), so the draws are recorded again.
+  // The player's own guest is as far as the arm they chose with the wheel (view.zoom): the arm's
+  // length now, cut short by walls and furniture, and the camera's sway, moved it across the band
+  // where the detail changes (guest.ts THIN_BAND) at every turn by a wall, each time a dropped frame.
   let layersChanged = false;
-  for (const g of [walker, stander, ...net.guests]) layersChanged = g.setDistance(Vector3.Distance(eye, g.root.position)) || layersChanged;
+  for (const g of [walker, stander, ...net.guests]) {
+    const far = g === walker && cameraMode === 'follow' ? view.zoom : Vector3.Distance(eye, g.root.position);
+    layersChanged = g.setDistance(far) || layersChanged;
+  }
   if (layersChanged) rerecord('fur detail');
-  if (snapshot && engine.snapshotRendering) snapshot.updateMesh([...moving(), anchor]);
+  if (snapshot && engine.snapshotRendering) snapshot.updateMesh(moving());
 });
 
 // The loop runs first: readiness (shaders, shadow maps) is reached by rendering, behind Babylon's
@@ -869,7 +868,7 @@ function walkStairs(way: 'up' | 'down'): Promise<unknown> {
 
 Object.assign(window, {
   game: {
-    report, engine, scene, controller, stander, heights, walkStairs, ui, house, seating, dressing, props, hold, net,
+    report, engine, scene, controller, stander, heights, walkStairs, ui, house, seating, dressing, props, hold, net, view,
     get walker() { return walker; },
     /** Every guest the Babylon build can build (?walker=<id>), so checks cover all of them without listing any. */
     guests: Object.keys(SPECIES),
@@ -884,7 +883,7 @@ Object.assign(window, {
       controller.setPosition(new Vector3(x, y + controller.footOffset + 0.02, z));
       controller.setVelocity(Vector3.Zero());
       yaw = lastYaw = at;
-      if (cameraMode === 'follow') arm(0, true);
+      if (cameraMode === 'follow') view.snap(eyeNow());
       return { x, y, z, yaw: at };
     },
     measure: (seconds = 10) => (window as unknown as { __measure(s: number): Promise<unknown> }).__measure(seconds),

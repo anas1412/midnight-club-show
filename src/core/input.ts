@@ -4,7 +4,7 @@ import { inferLayout, type Layout } from './keyboard-layout';
 type ActionListener = (action: Action) => void;
 
 /** Largest mouse step, in pixels, accepted from a single event. */
-const SPIKE = 250;
+export const SPIKE = 250;
 
 /** Keyboard and mouse state, read by physical key position. */
 export class Input {

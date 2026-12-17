@@ -16,6 +16,7 @@
 import {
   BaseTexture, Constants, CreateEnvTextureAsync, CubeTexture, HDRFiltering, PBRMaterial, RawCubeTexture, ReflectionProbe, Texture, type AbstractMesh, type Material, type Scene, type Vector3,
 } from '@babylonjs/core';
+import { settled } from '../render/lightmap';
 import { DOORWAY, STAIRS } from '../../src/world/layout';
 import { INNER } from '../../src/world/street';
 // Babylon's own class, not re-exported from the package root (its shaders are).
@@ -155,7 +156,7 @@ export function bounce(scene: Scene, rooms: RoomCapture[], source: BounceSource)
     // Drawn inside a frame of the scene, once its shaders for the probe's pass are built (a render
     // target skips a mesh whose material is not ready for it), with the room's lights at full and
     // the bounce it already has at full strength.
-    await new Promise<void>((done) => {
+    const draw = (): Promise<void> => new Promise<void>((done) => {
       const tryCapture = scene.onBeforeRenderObservable.add(() => {
         room.light();
         if (!probe.cubeTexture.isReadyForRendering()) return;
@@ -165,6 +166,14 @@ export function bounce(scene: Scene, rooms: RoomCapture[], source: BounceSource)
         done();
       });
     });
+    // Ready is not built: on WebGPU a pipeline is built in the background the first time it is drawn,
+    // and the draws whose pipeline is not built yet are left out of the cube without a word. Drawn
+    // once for the probe's pipelines to be built, and again once none is pending (lightmap.ts
+    // settled()). Measured: captured during the load's compile, the cinema, captured first, came out
+    // 128 times darker than the hall (irradiance l00 0.0014 against 0.18), its walls missing.
+    await draw();
+    await settled(scene, 10);
+    await draw();
     // The drawing reaches the GPU when the frame ends; filtering before that reads an empty cube.
     await new Promise<void>((done) => engine.onEndFrameObservable.addOnce(() => done()));
     // Offline quality, as Babylon's docs ask for prefiltering (the real-time default left blotches

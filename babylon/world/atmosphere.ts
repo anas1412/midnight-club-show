@@ -8,7 +8,10 @@
 //
 // Drawing: a room out of sight (the cinema from the street, the hall from the street with the door
 // shut, the street from indoors with the door shut) is not drawn, which changes no light and no
-// shader (room.ts, hall.ts, exterior.ts show()).
+// shader (room.ts, hall.ts, exterior.ts show()). Which side of the front wall the camera is on
+// decides it, at the doorway's middle, and whether the door is open: under snapshot rendering each
+// change records every draw again (a dropped frame), and the smoothed `indoors` used before turned
+// the street on whenever the camera came within 0.3 m of the shut door, off as it moved away.
 //
 // Under snapshot rendering a switch that moves is a light and material change: Babylon's docs say
 // STANDARD mode keeps uniform buffers updated, so the house runs in STANDARD mode (babylon/main.ts).
@@ -56,10 +59,11 @@ export function atmosphere(_scene: Scene, _lights: HouseLights, room: Room, hall
       street.lamps.setLevel(1);
       // What is drawn.
       indoors = smoothstep(FRONT + 0.4, INNER - 0.3, eye.z);
-      const showRoom = indoors > 0.001, showHall = indoors > 0.001 || doorOpen > 0.001;
-      const showStreet = indoors < 0.999 || doorOpen > 0.001;
-      // The mirror is only worth drawing from in the hall, not up in the cinema (src/main.ts).
-      const showMirror = indoors > 0.01 && smoothstep(UP + 0.3, UP + 1.4, eye.y) < 0.99;
+      const inside = eye.z < (INNER + FRONT) / 2, open = doorOpen > 0.001;
+      const showRoom = inside, showHall = inside || open, showStreet = !inside || open;
+      // The mirror is only worth drawing from in the hall, not up in the cinema (src/main.ts); while
+      // it reflects nothing (mirror.ts REFLECTS) there is nothing to draw from anywhere.
+      const showMirror = hall.mirror.reflects && inside && smoothstep(UP + 0.3, UP + 1.4, eye.y) < 0.99;
       const changed = showRoom !== roomShown || showHall !== hallShown || showStreet !== streetShown || showMirror !== mirrorShown;
       if (showRoom !== roomShown) { room.show(showRoom); roomShown = showRoom; }
       if (showHall !== hallShown) { hall.show(showHall); hallShown = showHall; }

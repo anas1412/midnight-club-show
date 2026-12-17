@@ -223,8 +223,13 @@ function dilate(px: Float32Array, covered: Uint8Array, w: number, h: number, ste
   }
 }
 
-/** Resolves once no WebGPU pipeline has been pending for `frames` frames in a row. */
-function settled(scene: Scene, frames: number): Promise<void> {
+/**
+ * Resolves once no WebGPU pipeline has been pending for `frames` frames in a row. A render target
+ * drawn before then leaves out, without a word, every mesh whose pipeline is still being built
+ * (asynchronous pipelines, WebGPU): a bake or a capture waits for this, draws once to have its own
+ * pipelines built, waits again, and only then draws for keeps.
+ */
+export function settled(scene: Scene, frames: number): Promise<void> {
   return new Promise((done) => {
     let quiet = 0;
     const watch = scene.onAfterRenderObservable.add(() => {
