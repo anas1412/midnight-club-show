@@ -21,8 +21,8 @@
 //   An atlas whose layout no longer matches its file (the house changed) is not used: the whole room
 //   then stays lit live, and the log says to bake again.
 import {
-  Color3, Color4, Constants, MaterialPluginBase, PBRMaterial, RawTexture, RenderTargetTexture, ShaderLanguage, WebGPUCacheRenderPipeline,
-  type AbstractMesh, type BaseTexture, type Material, type MaterialDefines, type Mesh, type Scene, type UniformBuffer,
+  Color3, Color4, Constants, GetSupportedSimultaneousLights, MaterialPluginBase, PBRMaterial, RawTexture, RenderTargetTexture, ShaderLanguage, WebGPUCacheRenderPipeline,
+  type AbstractMesh, type BaseTexture, type Light, type Material, type MaterialDefines, type Mesh, type Scene, type UniformBuffer,
 } from '@babylonjs/core';
 import { PAD, unwrap, type Atlas } from './lightmapUV';
 
@@ -260,15 +260,44 @@ async function drawAtlas(scene: Scene, a: LightAtlas): Promise<Float32Array> {
 }
 
 /**
- * Bakes every atlas: first with `cinemaOnly()` set (the cinema's fittings, dimmable), then with
- * `othersOnly()`. Returns the room's file. Every mesh is drawn whatever the camera sees, two-sided,
- * and with room for every light of the house in one shader (the bake page is thrown away after).
+ * Draws one atlas lit by every light of `lights` that is on, a shader's worth of lights at a time,
+ * and adds the drawings up: light adds, and a shader holds only so many lights. On WebGPU that is 8
+ * (Babylon's GetSupportedSimultaneousLights: a uniform buffer each, 12 to a shader stage); the
+ * lights past it are left out of the drawing with only a console warning, so a cinema of 24 bulbs
+ * baked in one drawing came out lit by 8 of them, its chandelier dark.
  */
-export async function bake(scene: Scene, atlases: LightAtlas[], cinemaOnly: () => void, othersOnly: () => void, tint: Color3): Promise<ArrayBuffer> {
+async function drawLit(scene: Scene, a: LightAtlas, lights: readonly Light[]): Promise<Float32Array> {
+  const on = lights.filter((l) => l.intensity > 0);
+  const room = GetSupportedSimultaneousLights(scene, a.material.maxSimultaneousLights);
+  const was = new Map(lights.map((l) => [l, l.isEnabled(false)]));
+  const sum = new Float32Array(a.atlas.width * a.atlas.height * 4);
+  try {
+    // At least one drawing, for where a surface is (alpha) when no light is on.
+    for (let from = 0; from === 0 || from < on.length; from += room) {
+      const batch = new Set(on.slice(from, from + room));
+      for (const l of lights) l.setEnabled(batch.has(l));
+      const px = await drawAtlas(scene, a);
+      for (let i = 0; i < sum.length; i += 4) {
+        sum[i] += px[i]; sum[i + 1] += px[i + 1]; sum[i + 2] += px[i + 2];
+        sum[i + 3] = Math.max(sum[i + 3], px[i + 3]);
+      }
+    }
+  } finally {
+    for (const [l, enabled] of was) l.setEnabled(enabled);
+  }
+  return sum;
+}
+
+/**
+ * Bakes every atlas by `lights`: first with `cinemaOnly()` set (the cinema's fittings, dimmable),
+ * then with `othersOnly()`. Returns the room's file. Every mesh is drawn whatever the camera sees,
+ * two-sided, with as many lights a drawing as a shader holds (drawLit).
+ */
+export async function bake(scene: Scene, atlases: LightAtlas[], lights: readonly Light[], cinemaOnly: () => void, othersOnly: () => void, tint: Color3): Promise<ArrayBuffer> {
   for (const a of atlases) {
     a.material.backFaceCulling = false;
     a.material.twoSidedLighting = false;
-    a.material.maxSimultaneousLights = 32;
+    a.material.maxSimultaneousLights = GetSupportedSimultaneousLights(scene, 32);
     a.plugin.baking = true;
     a.material.markAsDirty(Constants.MATERIAL_AllDirtyFlag);
     for (const m of a.meshes) m.alwaysSelectAsActiveMesh = true;
@@ -280,7 +309,7 @@ export async function bake(scene: Scene, atlases: LightAtlas[], cinemaOnly: () =
     set();
     for (const a of atlases) {
       console.info('[bake]', pass ? 'other lights' : 'cinema lights', a.name, `${a.atlas.width}x${a.atlas.height}`);
-      const px = await drawAtlas(scene, a);
+      const px = await drawLit(scene, a, lights);
       const list = results.get(a) ?? [];
       list[pass] = px;
       results.set(a, list);

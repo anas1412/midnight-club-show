@@ -260,9 +260,13 @@ export async function buildHouse(scene: Scene, quality: Quality, bounceFrom: Bou
       const cinemaOn = (v: number): void => { for (const l of room.lamps) l.setLevel(v); room.fittings.setLevel(v); };
       const othersOn = (v: number): void => { hall.lantern.setLevel(v); street.lamps.setLevel(v); street.moon.intensity = v * moonlight; };
       const moonlight = street.moon.intensity;
+      // Every light, now each a light of its own, but the screen's and the TV's glows: they follow the
+      // picture, so they stay live on the baked surfaces (useBakedLight()).
+      const glows = new Set<Light>([screen.glow, room.tv.glow]);
+      const baked = scene.lights.filter((l) => !(l instanceof ClusteredLightContainer) && !glows.has(l));
       const out = {} as Record<RoomName, ArrayBuffer>;
       for (const r of ROOMS) {
-        out[r] = await bake(scene, lightmaps[r], () => { cinemaOn(1); othersOn(0); }, () => { cinemaOn(0); othersOn(1); }, bakedLight.tint);
+        out[r] = await bake(scene, lightmaps[r], baked, () => { cinemaOn(1); othersOn(0); }, () => { cinemaOn(0); othersOn(1); }, bakedLight.tint);
       }
       return out;
     },
