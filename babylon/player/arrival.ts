@@ -33,6 +33,12 @@ export interface Walker {
   head: Vector3;
   /** The camera in use, where it is. */
   eye: Vector3;
+  /**
+   * Whether that camera is on the spring arm (the FollowCamera, babylon/main.ts arm()). The arm stops
+   * short of the door's leaf, so the door never waits for it: waiting made a loop, the opening leaf
+   * pulling the camera out of its swing, the door shutting, the arm letting the camera back in.
+   */
+  armed: boolean;
 }
 
 export interface Arrival {
@@ -174,8 +180,9 @@ export function arrival(scene: Scene, camera: FreeCamera, doorway: Doorway): Arr
       return null;
     },
     atDoor: (feet) => feet.y < 0.5 && Math.abs(feet.x) < DOOR.w * 0.8 && feet.z > INNER - 0.95 && feet.z < INNER,
-    update(dt, time, { feet, head, eye }) {
-      const clear = [feet, eye];
+    update(dt, time, { feet, head, eye, armed }) {
+      // What the door must not shut on: the walker, and a camera not kept off the leaf by the arm.
+      const clear = armed ? [feet] : [feet, eye];
       if (stage === 'street') {
         doorway.want(false, clear);
         streetCamera(dt, time);

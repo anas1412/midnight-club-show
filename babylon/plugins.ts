@@ -376,3 +376,49 @@ float clothFolds(vec3 p) {
     };
   }
 }
+
+/**
+ * Two corrections to how Babylon 9.40 (the newest release) turns a material's defines into a shader,
+ * made for every lit material once its defines are prepared (plugins run after the lights):
+ *
+ * - AREALIGHTUSED stays true only while an area light reaches the material. Babylon sets it when an
+ *   area light is prepared (areaLight.pure.js prepareLightSpecificDefines) and never clears it:
+ *   PrepareDefinesForLights (materialHelper.functions.js) resets each light slot, AREALIGHT0..n, but
+ *   not the define. A mesh once reached by the screen's or the TV's RectAreaLight and no longer (the
+ *   cinema's film: measured, lit by the lamps and bulbs, still declaring the LTC textures) asked for
+ *   textures that only an area light binds; WebGPU refused the draw (createBindGroup: resource
+ *   undefined), which stopped the render loop while loading.
+ * - The defines are written in one fixed order. Babylon writes them in the order they were first set
+ *   on that mesh (MaterialDefines.rebuild: Object.keys) and keys its compiled shaders by that text, so
+ *   a light slot first set later (LIGHT4, the first time a guest met five lights) came after
+ *   LIGHTCOUNT on one mesh and before it on another: the same shader compiled twice (measured: 29 of
+ *   the 39 shaders compiled on stepping inside were built already, in another order, with 0.6 s to
+ *   6 s frames). The order does not change the shader: each define is a line of its own.
+ */
+export class SteadyDefinesPlugin extends MaterialPluginBase {
+  constructor(material: Material) {
+    super(material, 'SteadyDefines', 50);
+    this._enable(true);
+  }
+
+  override isCompatible(): boolean {
+    return true;
+  }
+
+  override prepareDefines(defines: MaterialDefines): void {
+    // Called for every unfrozen material on every frame; a shader is only made from dirty defines,
+    // so clean ones are left as they are (measured: sorting each time was 9% of a frame's CPU).
+    if (!defines.isDirty) return;
+    const d = defines as MaterialDefines & Record<string, unknown>;
+    const count = typeof d.LIGHTCOUNT === 'number' ? d.LIGHTCOUNT : 0;
+    let used = false;
+    for (let i = 0; i < count && !used; i++) used = !!d[`AREALIGHT${i}`];
+    if (d.AREALIGHTUSED !== undefined) d.AREALIGHTUSED = used;
+    // MaterialDefines.toString writes _keys in order; sorted, the same defines give the same text.
+    (defines as unknown as { _keys: string[] })._keys.sort();
+  }
+
+  override getClassName(): string {
+    return 'SteadyDefinesPlugin';
+  }
+}

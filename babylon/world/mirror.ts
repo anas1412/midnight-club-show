@@ -12,10 +12,20 @@ import { data } from '../render/geometry';
 import { lin, pbr } from '../render/materials';
 import { PALETTE, type Kit } from './kit';
 
+/**
+ * Whether the glass draws the scene reflected. Off for now (Anas, 2026-12-17): the reflection draws
+ * the hall again with its own shaders (a reflected camera and a clip plane are defines), 10 of the
+ * 39 compiled on stepping inside. Off, the glass is plain silver lit by the hall's baked light, and
+ * the reflection is never drawn or compiled.
+ */
+const REFLECTS = false;
+
 export interface MirrorProp {
   object: TransformNode;
   /** The glass, kept out of the merge: it carries the reflection. */
   glass: Mesh;
+  /** Whether the glass shows the reflection (REFLECTS). */
+  reflects: boolean;
   /** The reflection: every mesh of the scene but the glass itself, until the house narrows it to what the glass faces (world/index.ts). */
   reflection: MirrorTexture;
   /** Leaves these meshes out of the reflection (the room upstairs, which is behind the glass). */
@@ -84,7 +94,8 @@ export function pierGlass(k: Kit, pixels: number): MirrorProp {
   const widthFor = (tall: number): number => Math.round(tall * (R * 2) / height);
   const reflection = new MirrorTexture('pierGlass', { width: widthFor(pixels), height: pixels }, scene, false);
   const silver = pbr(scene, 'pierGlass', { color: lin(0x8f8a80).scale(2), metalness: 1, roughness: 0 });
-  silver.reflectionTexture = reflection;
+  // Without it the hall's baked light (world/bounce.ts) is the silver's reflection, as for any metal.
+  if (REFLECTS) silver.reflectionTexture = reflection;
   silver.disableLighting = true;
   silver.environmentIntensity = 1;
   const glass = s.add(g, s.pane(right), silver, { z: 0.121, cast: false });
@@ -124,6 +135,7 @@ export function pierGlass(k: Kit, pixels: number): MirrorProp {
   return {
     object: g,
     glass,
+    reflects: REFLECTS,
     reflection,
     exclude(meshes) { for (const m of meshes) leftOut.add(m); },
     setActive(on) {

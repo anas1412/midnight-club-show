@@ -27,6 +27,21 @@ function bounceBake(): Plugin {
           res.end('ok');
         });
       });
+      // The baked light (babylon/render/lightmap.ts): ?bakeLight=1 posts each room's lightmaps here.
+      server.middlewares.use('/__bakeLight', (req, res) => {
+        const room = (req.url ?? '').replace(/^\//, '');
+        if (req.method !== 'POST' || !ROOMS.has(room)) { res.statusCode = 404; res.end(); return; }
+        const parts: Buffer[] = [];
+        req.on('data', (c: Buffer) => parts.push(c));
+        req.on('end', () => {
+          const dir = resolve(import.meta.dirname, 'babylon/public/lightmaps');
+          mkdirSync(dir, { recursive: true });
+          const body = Buffer.concat(parts);
+          writeFileSync(resolve(dir, `${room}.bin`), body);
+          server.config.logger.info(`light baked: ${room}.bin, ${Math.round(body.length / 1024)} KB`);
+          res.end('ok');
+        });
+      });
     },
   };
 }

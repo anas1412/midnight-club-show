@@ -14,6 +14,7 @@
 // STANDARD mode keeps uniform buffers updated, so the house runs in STANDARD mode (babylon/main.ts).
 import { type Scene, type Vector3 } from '@babylonjs/core';
 import { smoothstep } from '../../src/core/math';
+import { bakedLight } from '../render/lightmap';
 import { UP } from '../../src/world/layout';
 import { FRONT, INNER } from '../../src/world/street';
 import type { Exterior } from './exterior';
@@ -49,6 +50,8 @@ export function atmosphere(_scene: Scene, _lights: HouseLights, room: Room, hall
       const house = 1 - showLevel * DIM;
       for (const l of room.lamps) l.setLevel(house);
       room.fittings.setLevel(house);
+      // The cinema's baked light dims with its fittings (render/lightmap.ts).
+      bakedLight.dimmer = house;
       hall.lantern.setLevel(1);
       street.lamps.setLevel(1);
       // What is drawn.

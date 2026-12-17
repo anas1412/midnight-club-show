@@ -9,7 +9,7 @@ import havokWasm from '@babylonjs/havok/lib/esm/HavokPhysics.wasm?url';
 import {
   KeyboardEventTypes, Constants, EasingFunction, SineEase,
   CharacterSupportedState, Color4, MultiMaterial, Engine, FollowCamera, FreeCamera, MeshBuilder, HavokPlugin, PBRMaterial, PhysicsCharacterController, Quaternion, Scene,
-  PhysicsRaycastResult, SnapshotRenderingHelper, WebGPUCacheRenderPipeline, type Material, Tools, Vector3, WebGPUEngine, type AbstractMesh, type FollowCameraMouseWheelInput, type FollowCameraPointersInput,
+  PhysicsRaycastResult, RegisterMaterialPlugin, StandardMaterial, SnapshotRenderingHelper, WebGPUCacheRenderPipeline, type Material, Tools, Vector3, WebGPUEngine, type AbstractMesh, type FollowCameraMouseWheelInput, type FollowCameraPointersInput,
 } from '@babylonjs/core';
 import { buildColliders, buildStreetColliders } from './colliders';
 import { arrival } from './player/arrival';
@@ -28,12 +28,13 @@ import { Television } from './show/television';
 import { ScreenShare } from '../src/show/share';
 import { angleDelta, damp, lerp } from '../src/core/math';
 import { createMaterials } from './render/materials';
+import { SteadyDefinesPlugin } from './plugins';
 import { loadSettings, saveSettings } from '../src/core/settings';
 import { qualityFor } from '../src/render/quality';
 import { applyLook } from './look';
 import { mountUI } from './ui';
 import { mountNetwork, type Network } from './net';
-import { DOOR, STAIR_PATH, STANDING, UP } from '../src/world/layout';
+import { DOOR, HALL, STAIR_PATH, STANDING, UP } from '../src/world/layout';
 import { INNER } from '../src/world/street';
 import { LENS, RUN, VIEW, WALK } from '../src/player/tuning';
 import type { Action } from '../src/core/bindings';
@@ -93,7 +94,7 @@ const SETTLE = 200;
 let settling = 0;
 new ResizeObserver(() => {
   clearTimeout(settling);
-  settling = window.setTimeout(() => engine.resize(), SETTLE);
+  settling = window.setTimeout(() => { fitPixels(); engine.resize(); }, SETTLE);
 }).observe(canvas);
 engine.displayLoadingUI();
 curtain.progress(0.08, 'Lighting the lamps');
@@ -102,9 +103,23 @@ const settings = loadSettings();
 const asked = params.get('quality');
 if (asked === 'low' || asked === 'medium' || asked === 'high') settings.quality = asked;
 const QUALITY = qualityFor(settings.quality);
-engine.setHardwareScalingLevel(1 / QUALITY.pixelRatio);
+/**
+ * The most pixels each quality draws: 720p, 1080p and 1440p (Anas, 2026-12-17). The house's shading costs the GPU per pixel (measured on a
+ * GTX 1650, the hall: 29.6 ms a frame at 2400x1350, a full-screen window at 125 % scaling, against
+ * 17.9 ms, CPU-bound, at 1132x857), so a pixel ratio alone let a big window ask for more than a
+ * frame's worth. Up to the budget the picture is drawn at the screen's own pixels; past it, scaled.
+ */
+const PIXEL_BUDGET = { low: 1280 * 720, medium: 1920 * 1080, high: 2560 * 1440 } as const;
+/** The hardware scaling for the canvas's size now: the quality's pixel ratio, held to its budget. */
+function fitPixels(): void {
+  const css = canvas.clientWidth * canvas.clientHeight;
+  engine.setHardwareScalingLevel(Math.max(1 / QUALITY.pixelRatio, Math.sqrt(css / PIXEL_BUDGET[settings.quality])));
+}
+fitPixels();
 
 // --- Scene.
+// Before any material exists: every lit material writes its shader the same way for the same defines (plugins.ts).
+RegisterMaterialPlugin('SteadyDefines', (material) => (material instanceof PBRMaterial || material instanceof StandardMaterial ? new SteadyDefinesPlugin(material) : null));
 const scene = new Scene(engine);
 scene.useRightHandedSystem = true; // the game's data is three.js's right-handed space
 scene.clearColor = new Color4(0.02, 0.015, 0.01, 1);
@@ -141,6 +156,12 @@ const walkerCut = tailor(walkerId, walkerOutfit.garments), standerCut = tailor(s
 // here under the dev server, which writes the files (vite.babylon.config.ts).
 const baking = params.get('bake') === '1';
 const house = await buildHouse(scene, QUALITY, baking ? { kind: 'bake' } : { kind: 'baked', url: (room) => `${import.meta.env.BASE_URL}bounce/${room}.env` });
+// The house's light, baked (render/lightmap.ts): babylon/public/lightmaps/*.bin, made by ?bakeLight=1
+// under the dev server. A room without a good file is lit live, as before.
+const bakingLight = params.get('bakeLight') === '1';
+const bakedRooms = bakingLight ? [] : await house.useBakedLight((room) => `${import.meta.env.BASE_URL}lightmaps/${room}.bin`, log);
+const allBaked = bakedRooms.length === 3;
+log('Lightmaps:', bakingLight ? 'baking' : bakedRooms.length ? `baked light in ${bakedRooms.join(', ')}` : 'none, lit live');
 curtain.progress(0.35, 'Dressing the guests');
 // Each guest its own materials (on the house's textures): it carries the light of the room it is in (world/bounce.ts).
 // `let`: the mirror changes who the player is (player/dressing.ts, become() below).
@@ -291,7 +312,7 @@ follow.onAfterCheckInputsObservable.add(() => arm(engine.getDeltaTime() / 1000, 
 // The three.js build's look: environment light, ACES tone mapping, bloom and grade (look.ts). ?look=0 leaves it off.
 // Leaning in to watch (show/lean.ts): its gliding camera takes the look with the others.
 const lean = new Lean({ scene, screen: house.screen, canvas, rerecord: (why, change) => rerecord(why, change) });
-const look = params.get('look') !== '0' ? applyLook(scene, [camera, follow, lean.camera], QUALITY) : null;
+const look = params.get('look') !== '0' ? applyLook(scene, [camera, follow, lean.camera], { ...QUALITY, ambientOcclusion: QUALITY.ambientOcclusion && !allBaked }) : null;
 let cameraMode: 'view' | 'follow' = 'view';
 /** `snap`: the FollowCamera straight to its place; false lets it glide there from where it was put (the street's camera, walking in). */
 function useCamera(mode: 'view' | 'follow', snap = true): void {
@@ -608,9 +629,13 @@ function propCameraUpdate(dt: number): void {
 }
 
 let time = 0;
+/** True while loading draws each room in turn (drawEveryRoom). */
+let warming = false;
 /** The camera the arrival last asked for: the FollowCamera is taken up when it asks for it, and C still switches in the house. */
 let wayCamera: 'street' | 'follow' = 'street';
 scene.onBeforeRenderObservable.add(() => {
+  // While loading draws each room in turn (drawEveryRoom), the rooms shown and the guests' light are its own.
+  if (warming) return;
   const dt = engine.getDeltaTime() / 1000;
   time += dt;
   // The show comes up and goes down over about a second, as the game eases it, and the cinema's dimmer with it.
@@ -621,7 +646,7 @@ scene.onBeforeRenderObservable.add(() => {
   // The arrival: the street's camera, the door, the walks in and out (player/arrival.ts).
   const feet = feetNow();
   const head = new Vector3(feet.x, feet.y + walker.eye, feet.z);
-  const ended = way.update(dt, time, { feet, head, eye: scene.activeCamera!.globalPosition });
+  const ended = way.update(dt, time, { feet, head, eye: scene.activeCamera!.globalPosition, armed: scene.activeCamera === follow });
   // Its camera: the FreeCamera on the street and going out; walking in, the FollowCamera takes over
   // from where the street's camera is and glides in behind (arrival.ts bearing).
   if (way.bearing !== null) follow.rotationOffset = Tools.ToDegrees(way.bearing);
@@ -689,7 +714,7 @@ async function dressForEveryRoom(guests: Guest[]): Promise<void> {
   for (const room of ROOMS) {
     for (const g of guests) house.enter(g, g.meshes, materialsOf(g.meshes), room, true);
     await Promise.all(guests.flatMap((g) => g.meshes.filter((m) => m.material && m.subMeshes?.length).map((m) => m.material!.forceCompilationAsync(m, { useInstances: m.hasThinInstances || m.hasInstances }))));
-    if (room === 'hall') await mirrorReady();
+    if (room === 'hall' && house.hall.mirror.reflects) await mirrorReady();
   }
   for (const g of guests) house.enter(g, g.meshes, materialsOf(g.meshes), house.bounce.roomAt(g.root.position), true);
 }
@@ -704,6 +729,50 @@ async function mirrorReady(): Promise<void> {
   const reflection = house.hall.mirror.reflection;
   house.atmosphere.update({ eye: house.hall.mirror.glass.getAbsolutePosition(), doorOpen: 1, showLevel: 0 });
   while (!reflection.isReadyForRendering()) await new Promise((r) => setTimeout(r, 16));
+}
+/** Resolves once no WebGPU pipeline has been pending for `frames` frames in a row (at once on WebGL). */
+function pipelinesSettled(frames: number): Promise<void> {
+  return new Promise<void>((done) => {
+    let quiet = 0;
+    const watch = scene.onAfterRenderObservable.add(() => {
+      quiet = engine.isWebGPU && WebGPUCacheRenderPipeline.NumPendingPipelines > 0 ? 0 : quiet + 1;
+      if (quiet >= frames) { scene.onAfterRenderObservable.remove(watch); done(); }
+    });
+  });
+}
+/**
+ * A shader is not all a draw needs: WebGPU also builds a render pipeline for each mesh in each pass
+ * it is drawn in, and on Windows the browser compiles each into Direct3D in its GPU process.
+ * Babylon builds them asynchronously and skips a draw until its pipeline is ready. Loading only drew
+ * what the street's camera saw, so on stepping inside the hall and the cinema had theirs built then:
+ * the picture went black for a second and frames of 0.8 to 2.4 s waited on the GPU process
+ * (measured, no shader compiled). So each room is drawn once from inside, nothing culled for being
+ * off-screen, every room it shows drawn with it, the guests lit as they are standing there, until
+ * no pipeline is pending; then everything goes back as it was.
+ */
+async function drawEveryRoom(guests: Guest[]): Promise<void> {
+  const eyes: Record<(typeof ROOMS)[number], Vector3> = {
+    street: camera.position.clone(),
+    hall: new Vector3((HALL.x0 + HALL.x1) / 2, 1.6, (HALL.z0 + HALL.z1) / 2),
+    cinema: new Vector3(0, UP + 1.6, 0),
+  };
+  const from = camera.position.clone(), target = camera.getTarget().clone(), active = scene.activeCamera;
+  warming = true;
+  scene.activeCamera = camera;
+  scene.skipFrustumClipping = true;
+  for (const room of ROOMS) {
+    camera.position.copyFrom(eyes[room]);
+    house.atmosphere.update({ eye: eyes[room], doorOpen: 1, showLevel: 0 });
+    for (const g of guests) house.enter(g, g.meshes, materialsOf(g.meshes), room, true);
+    await pipelinesSettled(10);
+  }
+  scene.skipFrustumClipping = false;
+  camera.position.copyFrom(from);
+  camera.setTarget(target);
+  scene.activeCamera = active;
+  for (const g of guests) house.enter(g, g.meshes, materialsOf(g.meshes), house.bounce.roomAt(g.root.position), true);
+  house.atmosphere.update({ eye: from, doorOpen: house.doorway.progress, showLevel: 0 });
+  warming = false;
 }
 // The baked bounce first: every shader below is compiled once, with its room's light.
 if (!baking) { curtain.progress(0.5, 'Catching the light'); await house.bounce.ready; }
@@ -725,24 +794,33 @@ if (house.bounce.baked) {
   }
   log('Bounce baked:', Object.entries(files).map(([room, b]) => `${room} ${Math.round(b.byteLength / 1024)} KB`).join(', '));
 }
+if (bakingLight) {
+  // The bake page: the switches are the bake's own from here, and the page stops once the files are written.
+  warming = true;
+  curtain.progress(0.85, 'Baking the light');
+  const files = await house.bakeLight();
+  for (const [room, b] of Object.entries(files)) {
+    const res = await fetch(`/__bakeLight/${room}`, { method: 'POST', body: b });
+    if (!res.ok) throw new Error(`The ${room}'s light was not saved (${res.status}): bake under the dev server, npm run babylon`);
+  }
+  log('Light baked:', Object.entries(files).map(([room, b]) => `${room} ${Math.round(b.byteLength / 1024)} KB`).join(', '));
+  curtain.progress(1, 'Light baked: open the page without ?bakeLight=1');
+  await new Promise<never>(() => {});
+}
 curtain.progress(0.85, 'Warming the projector');
 // Frozen only now: a PBR material frozen before the environment is set keeps its first shader.
 house.freeze();
 log('Look:', look ? 'environment, ACES, bloom and grade on' : 'off (?look=0)');
 log('Scene ready');
+curtain.progress(0.9, 'Opening every room');
+await drawEveryRoom([walker, stander]);
+log('Every room drawn once: pipelines built');
 if (snapshot && snapshotWanted) {
   snapshot.enableSnapshotRendering('start');
   log('Snapshot rendering: on,', engine.snapshotRenderingMode === Constants.SNAPSHOTRENDERING_FAST ? 'FAST' : 'STANDARD', 'mode, via SnapshotRenderingHelper');
 } else log('Snapshot rendering: off', engine.isWebGPU ? '(asked off)' : '(WebGL: not available)');
-// The room is shown once nothing is left to compile: no pipeline pending for 30 frames in a row
-// (WebGPU; WebGL compiles its programs while the scene gets ready).
-await new Promise<void>((done) => {
-  let quiet = 0;
-  const watch = scene.onAfterRenderObservable.add(() => {
-    quiet = engine.isWebGPU && WebGPUCacheRenderPipeline.NumPendingPipelines > 0 ? 0 : quiet + 1;
-    if (quiet >= 30) { scene.onAfterRenderObservable.remove(watch); done(); }
-  });
-});
+// The room is shown once nothing is left to compile (WebGPU; WebGL compiles its programs while the scene gets ready).
+await pipelinesSettled(30);
 engine.hideLoadingUI();
 log('Loading screen hidden: every pipeline compiled');
 // The camera comes up the garden path from the gate now that there is something to see.

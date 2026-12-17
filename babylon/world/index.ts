@@ -6,20 +6,21 @@
 // the hall and the cinema each keep their own light, and each has its own bounce.
 import { atmosphere, type Atmosphere } from './atmosphere';
 import {
-  Constants, Vector3, WebGPUEngine, type AbstractMesh, type Light, type MaterialDefines, type Material, type Mesh, type Node, type Scene, type ShadowGenerator, TransformNode,
+  Constants, Mesh, PBRMaterial, Quaternion, Vector3, WebGPUEngine, type AbstractMesh, type Light, type Material, type Node, type Scene, type ShadowGenerator, TransformNode,
 } from '@babylonjs/core';
 import type { Quality } from '../../src/render/quality';
 import { HALL, UP } from '../../src/world/layout';
 import { FRONT, GATE_Z } from '../../src/world/street';
 import { Shapes, data, euler, type PartData } from '../render/geometry';
-import { createMaterials, surfaces, type Materials, type Surfaces } from '../render/materials';
+import { DENSITY, bake, bakedLight, loadBaked, prepareAtlases, type LightAtlas } from '../render/lightmap';
+import { createMaterials, lin, surfaces, type Materials, type Surfaces } from '../render/materials';
 import { bounce, type Bounce, type RoomName, type BounceSource } from './bounce';
 import { doorway, type Doorway } from './door';
 import { buildExterior, type Exterior } from './exterior';
 import { frontDoor, type FrontDoor } from './fixtures';
 import { buildHall, type Hall } from './hall';
 import type { Kit } from './kit';
-import { houseLights, type HouseLights } from './lights';
+import { AMBER, houseLights, type HouseLights } from './lights';
 import { buildRoom, ROOM, type Room } from './room';
 import { SCREEN, showScreen, type ShowScreen } from './screen';
 
@@ -84,6 +85,20 @@ export interface House {
    * lights and environment are final: a frozen material keeps the shader it was first built with.
    */
   freeze(): void;
+  /** Each room's lightmap atlases (render/lightmap.ts). */
+  lightmaps: Record<RoomName, LightAtlas[]>;
+  /**
+   * Bakes every room's light (render/lightmap.ts bake()): call once, from the bake page only. It
+   * takes the bulbs out of their clusters and leaves the switches where the bake set them.
+   */
+  bakeLight(): Promise<Record<RoomName, ArrayBuffer>>;
+  /**
+   * Lights the house's still surfaces from their baked light, where each room's file is good: they
+   * leave every live light but the screen's and the TV's glow. With every room baked the floor lamps
+   * lose their shadow maps (nothing still is lit by them) and keep to the cinema as its other bulbs
+   * do. Returns the rooms lit from their bake. Call before anything is compiled.
+   */
+  useBakedLight(url: (room: RoomName) => string, log: (...a: unknown[]) => void): Promise<RoomName[]>;
 }
 
 /** Whether `node` or anything above it moves (is marked dynamic). */
@@ -98,24 +113,6 @@ function under(root: Node): Node[] {
   const walk = (n: Node): void => { for (const c of n.getChildren()) { out.push(c); walk(c); } };
   walk(root);
   return out;
-}
-
-/**
- * Babylon 9.40 sets a material's AREALIGHTUSED define when an area light reaches it
- * (areaLight.pure.js prepareLightSpecificDefines) and never clears it again: PrepareDefinesForLights
- * (materialHelper.functions.js) resets each light slot but not that define. A guest who leaves the
- * cinema (the screen's and the TV's RectAreaLights) then still declares the LTC textures, which only
- * an area light binds: WebGPU refuses the draw (createBindGroup, resource undefined) and the frame is
- * lost. So when meshes change rooms the define is cleared, and the lights they now have set it again
- * if one of them is an area light.
- */
-function forgetAreaLights(meshes: AbstractMesh[]): void {
-  for (const m of meshes) {
-    for (const sm of m.subMeshes ?? []) {
-      const d = sm.materialDefines as (MaterialDefines & { AREALIGHTUSED?: boolean }) | null;
-      if (d && d.AREALIGHTUSED) { d.AREALIGHTUSED = false; d.markAsLightDirty(); }
-    }
-  }
 }
 
 export async function buildHouse(scene: Scene, quality: Quality, bounceFrom: BounceSource): Promise<House> {
@@ -179,9 +176,40 @@ export async function buildHouse(scene: Scene, quality: Quality, bounceFrom: Bou
     }
   }
   hall.mirror.place();
-  const meshesOf = (...nodes: TransformNode[]): AbstractMesh[] => nodes.flatMap((n) => under(n).filter((c): c is AbstractMesh => 'getTotalVertices' in c));
+  // A room is hidden by disabling its group (show()), and Babylon counts a light under a disabled
+  // node as disabled and leaves it out of every mesh's light list: shaders made while the room was
+  // hidden had a light fewer, and the right ones were compiled mid-game (measured: the TV's glow,
+  // under the cinema's group; the portraits and the tube compiled again on stepping inside, a 2.4 s
+  // frame). So each light hangs from a still node of its own outside the rooms, where it was.
+  for (const group of [room.group, hall.group, street.group]) {
+    for (const light of scene.lights) {
+      if (!light.parent || !light.isDescendantOf(group)) continue;
+      const at = new TransformNode(`${light.name}:at`, scene);
+      at.rotationQuaternion = new Quaternion();
+      (light.parent as TransformNode).getWorldMatrix().decompose(at.scaling, at.rotationQuaternion, at.position);
+      at.computeWorldMatrix(true);
+      at.freezeWorldMatrix();
+      light.parent = at;
+    }
+  }
+  const meshesOf =(...nodes: TransformNode[]): AbstractMesh[] => nodes.flatMap((n) => under(n).filter((c): c is AbstractMesh => 'getTotalVertices' in c));
   // Each room's shadowless light kept to it: no light through the floor between them (lights.ts).
   const cinemaMeshes = meshesOf(room.group, screen.object), hallMeshes = meshesOf(hall.group, door.object), streetMeshes = meshesOf(street.group);
+  // The baked light (render/lightmap.ts): every still, lit surface of each room gets lightmap
+  // coordinates, one atlas per material. A material also worn by something that moves is copied for
+  // it first, so the moving part keeps live light and the still ones share the atlas.
+  const bakeable = (m: AbstractMesh): m is Mesh => m instanceof Mesh && !moves(m) && m.isVisible && m.material instanceof PBRMaterial && !m.material.unlit && !!m.getIndices()?.length;
+  const lightmaps = {} as Record<RoomName, LightAtlas[]>;
+  for (const [name, meshes] of [['cinema', cinemaMeshes], ['hall', hallMeshes], ['street', streetMeshes]] as const) {
+    const byMaterial = new Map<PBRMaterial, Mesh[]>();
+    for (const m of meshes) if (bakeable(m)) byMaterial.set(m.material as PBRMaterial, [...(byMaterial.get(m.material as PBRMaterial) ?? []), m]);
+    for (const m of meshes) {
+      if (bakeable(m) || !(m.material instanceof PBRMaterial) || !byMaterial.has(m.material)) continue;
+      m.material = m.material.clone(`${m.material.name}:live`);
+    }
+    lightmaps[name] = prepareAtlases(byMaterial, DENSITY[name]);
+  }
+  bakedLight.tint = lin(AMBER);
   lights.excludeRoom('cinema', [...hallMeshes, ...streetMeshes]);
   lights.excludeRoom('hall', [...cinemaMeshes, ...streetMeshes]);
   // The street's moon and lamps stay out of the house: its walls are between, and none of these casts
@@ -217,7 +245,46 @@ export async function buildHouse(scene: Scene, quality: Quality, bounceFrom: Bou
   const engine = scene.getEngine();
   /** The room each thing that moves about is in (enter()). */
   const rooms = new Map<object, RoomName>();
+  /** Whether the floor lamps are among the cinema's shadowless lights (every room baked). */
+  let lampsKept = false;
+  const ROOMS = ['cinema', 'hall', 'street'] as const;
   return {
+    lightmaps,
+    async bakeLight() {
+      // Bulbs out of their clusters: a cluster finds a pixel's lights by where it is on the screen,
+      // and a bake draws in lightmap coordinates. As plain lights each keeps its room (excludedMeshes).
+      for (const c of Object.values(lights.clusters)) {
+        for (const l of [...c.lights]) { c.removeLight(l); l.excludedMeshes.push(...c.excludedMeshes); }
+      }
+      // Every room drawn: a hidden room's meshes are disabled, and a render target skips them.
+      room.show(true); hall.show(true); street.show(true);
+      const cinemaOn = (v: number): void => { for (const l of room.lamps) l.setLevel(v); room.fittings.setLevel(v); };
+      const othersOn = (v: number): void => { hall.lantern.setLevel(v); street.lamps.setLevel(v); street.moon.intensity = v * moonlight; };
+      const moonlight = street.moon.intensity;
+      const out = {} as Record<RoomName, ArrayBuffer>;
+      for (const r of ROOMS) {
+        out[r] = await bake(scene, lightmaps[r], () => { cinemaOn(1); othersOn(0); }, () => { cinemaOn(0); othersOn(1); }, bakedLight.tint);
+      }
+      return out;
+    },
+    async useBakedLight(url, log) {
+      const done: RoomName[] = [];
+      for (const r of ROOMS) if (await loadBaked(scene, url(r), lightmaps[r], log)) done.push(r);
+      const glows = new Set<Light>([screen.glow, room.tv.glow]);
+      for (const r of done) {
+        const meshes = lightmaps[r].flatMap((a) => a.meshes);
+        for (const l of [...lights.all, street.moon]) if (!glows.has(l)) l.excludedMeshes.push(...meshes);
+        for (const m of meshes) m.receiveShadows = false;
+      }
+      if (done.length === ROOMS.length) {
+        for (const gen of lights.shadows) gen.dispose();
+        lights.shadows.length = 0;
+        for (const lamp of lights.lamps) lamp.excludedMeshes.push(...hallMeshes);
+        lights.shadowless.cinema.push(...lights.lamps);
+        lampsKept = true;
+      }
+      return done;
+    },
     mats, textures: tex, statics, casters, moving, screen, room, hall, street, door, doorway: opener, houseLights: lights,
     lights: lights.all,
     shadows: lights.shadows,
@@ -230,9 +297,8 @@ export async function buildHouse(scene: Scene, quality: Quality, bounceFrom: Bou
         for (const r of ['cinema', 'hall', 'street'] as const) {
           if (r === place) lights.includeRoom(r, meshes); else lights.excludeRoom(r, meshes);
         }
-        forgetAreaLights(meshes);
         // Out on the street, out of the floor lamps' light (see above); back in, in it again.
-        for (const lamp of lights.lamps) {
+        for (const lamp of lampsKept ? [] : lights.lamps) {
           const out = lamp.excludedMeshes;
           for (const m of meshes) {
             const i = out.indexOf(m);
