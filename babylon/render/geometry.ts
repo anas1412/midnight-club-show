@@ -99,6 +99,18 @@ export class Shapes {
 
   private name(kind: string): string { return `${kind}${this.n++}`; }
 
+  /** A new mesh on `shape`'s geometry, with what Mesh.clone() would carry over for a part: its sides and its transform. */
+  private again(shape: Mesh): Mesh {
+    const m = new Mesh(this.name('part'), this.scene);
+    shape.geometry?.applyToMesh(m);
+    m.sideOrientation = shape.sideOrientation;
+    m.position.copyFrom(shape.position);
+    m.scaling.copyFrom(shape.scaling);
+    if (shape.rotationQuaternion) m.rotationQuaternion = shape.rotationQuaternion.clone();
+    else m.rotation.copyFrom(shape.rotation);
+    return m;
+  }
+
   /** three's BoxGeometry(w, h, d), with its per-face UV layout. */
   box(w: number, h: number, d: number): Mesh {
     const m = MeshBuilder.CreateBox(this.name('box'), { width: w, height: h, depth: d }, this.scene);
@@ -286,7 +298,10 @@ export class Shapes {
    */
   add(parent: TransformNode, shape: Mesh, material: Material, p: Place = {}): Mesh {
     const used = (shape.metadata as PartData | null)?.cast !== undefined;
-    const m = used ? shape.clone(this.name('part'), null, true, false) : shape;
+    // A shape used again is a new mesh on the same geometry (Babylon shares a Geometry between meshes):
+    // Mesh.clone() deep-copies every property of the source, about a millisecond a part, and the
+    // street's railings alone are some 480 parts.
+    const m = used ? this.again(shape) : shape;
     m.metadata = { cast: p.cast ?? true, receive: p.receive ?? true } satisfies PartData;
     m.material = material;
     m.parent = parent;

@@ -6,6 +6,8 @@
 //     context and the WebGPU encoders' prototypes. Under WebGPU snapshot rendering the scene's draws
 //     are replayed from recorded bundles, so those are counted separately (executeBundles calls, and
 //     the draws recorded into bundles when they are recorded).
+//   - WebGPU pipelines: each render pipeline asked for, when, how long until it was built, and its
+//     shaders' code, in window.__pipelines (the browser builds them in its GPU process; loading waits on them).
 // window.__measure(seconds) resolves to the summary; window.__frameLog holds per-frame samples.
 (function () {
   if (window.__measure) return;
@@ -25,6 +27,63 @@
   if (window.GPURenderPassEncoder) {
     const orig = GPURenderPassEncoder.prototype.executeBundles;
     GPURenderPassEncoder.prototype.executeBundles = function (bundles) { counts.executeBundles++; counts.bundleReplays = (counts.bundleReplays || 0) + bundles.length; return orig.call(this, bundles); };
+  }
+
+  // Every resource the page fetches, not only the first 250 (the build's code alone is about that many files).
+  performance.setResourceTimingBufferSize(5000);
+  // Main-thread tasks over 50 ms (window.__longTasks: start, duration), from the page's start.
+  const longTasks = [];
+  window.__longTasks = longTasks;
+  try {
+    new PerformanceObserver((l) => { for (const e of l.getEntries()) longTasks.push([Math.round(e.startTime), Math.round(e.duration)]); }).observe({ type: 'longtask', buffered: true });
+  } catch { /* no long-task timing in this browser */ }
+  // Every animation frame's time from the page's start, loading included (window.__rafTimes).
+  const rafTimes = [];
+  window.__rafTimes = rafTimes;
+  const tick = (t) => { if (rafTimes.length < 20000) rafTimes.push(Math.round(t)); requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+
+  const pipelines = [];
+  window.__pipelines = pipelines;
+  const modules = new WeakMap();
+  // The GPU's queue: each submit, and when its work was done (window.__gpuQueue), to see what the
+  // GPU process is busy with while pipelines wait.
+  const queue = [];
+  window.__gpuQueue = queue;
+  if (window.GPUQueue) {
+    const submit = GPUQueue.prototype.submit;
+    GPUQueue.prototype.submit = function (buffers) {
+      const r = { at: performance.now(), done: 0, buffers: buffers.length };
+      queue.push(r);
+      if (queue.length > 6000) queue.splice(0, 1000);
+      const out = submit.call(this, buffers);
+      this.onSubmittedWorkDone().then(() => { r.done = performance.now(); });
+      return out;
+    };
+    const write = GPUQueue.prototype.writeTexture;
+    GPUQueue.prototype.writeTexture = function (dst, data, layout, size) {
+      queue.push({ at: performance.now(), done: 0, texture: `${size.width ?? size[0]}x${size.height ?? size[1]}`, bytes: data.byteLength });
+      return write.call(this, dst, data, layout, size);
+    };
+  }
+  if (window.GPUDevice) {
+    const mod = GPUDevice.prototype.createShaderModule;
+    GPUDevice.prototype.createShaderModule = function (d) { const m = mod.call(this, d); modules.set(m, d.code); return m; };
+    const record = (d, sync) => ({ sync, asked: performance.now(), built: 0, fragmentModule: d.fragment?.module ?? null, vertex: modules.get(d.vertex?.module) ?? '', fragment: modules.get(d.fragment?.module) ?? '', targets: (d.fragment?.targets ?? []).map((t) => t?.format).join(','), depth: d.depthStencil?.format ?? '', samples: d.multisample?.count ?? 1, desc: d });
+    const async = GPUDevice.prototype.createRenderPipelineAsync;
+    GPUDevice.prototype.createRenderPipelineAsync = function (d) {
+      const r = record(d, false);
+      pipelines.push(r);
+      return async.call(this, d).then((p) => { r.built = performance.now(); return p; });
+    };
+    const sync = GPUDevice.prototype.createRenderPipeline;
+    GPUDevice.prototype.createRenderPipeline = function (d) {
+      const r = record(d, true);
+      pipelines.push(r);
+      const p = sync.call(this, d);
+      r.built = performance.now();
+      return p;
+    };
   }
 
   const frames = [];

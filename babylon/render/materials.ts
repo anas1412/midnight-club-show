@@ -54,6 +54,10 @@ export function pbr(scene: Scene, name: string, l: Look): PBRMaterial {
   if (map) p.albedoTexture = map;
   if (l.basic) {
     p.unlit = true;
+    // Unlit uses no light, but Babylon still writes every light reaching the mesh into its shader:
+    // each set of lights was a pipeline of its own (measured: six unlit pipelines, one to three
+    // lights each, about 0.4 s each to build while loading). Lighting off: one shader for them all.
+    p.disableLighting = true;
   } else {
     p.metallic = l.lambert ? 0 : l.metalness ?? 0;
     p.roughness = l.lambert ? 1 : l.roughness ?? 1;

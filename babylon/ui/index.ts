@@ -68,7 +68,7 @@ export interface UIOptions {
   onShare: () => void;
   /** Whether the camera in use follows the mouse: the pointer is locked to the canvas, and the look hint offered, only then. */
   looking?: () => boolean;
-  /** On the street (the title): a click, the interact key, Enter or Space steps inside (src/main.ts stepInside). Main goes to the room when the walk in ends. */
+  /** On the street (the title): the interact key (E) steps inside, and nothing else does. Main goes to the room when the walk in ends. */
   onStepInside?: () => void;
   /** Leaving (the book's Leave, or the interact key at the front door): the UI is back on the title; main walks the guest out. */
   onLeave?: () => void;
@@ -217,10 +217,10 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
     options.onLeave?.();
   };
 
-  // On the street a click steps inside; in the room it takes the mouse for looking about.
+  // In the room a click takes the mouse for looking about. On the street it does nothing: only the
+  // interact key steps inside, as it is the key for every prop inside.
   const clicks: Observer<PointerInfo> = scene.onPointerObservable.add(() => {
-    if (state.current === 'title') options.onStepInside?.();
-    else if (state.current === 'room' && !using) lockPointer();
+    if (state.current === 'room' && !using) lockPointer();
   }, PointerEventTypes.POINTERDOWN);
   // How far the mouse has looked about, for the first steps, as the game counts it (src/main.ts):
   // the mouse's own movement while it turns the view.
@@ -237,8 +237,8 @@ export async function mountUI(scene: Scene, engine: Engine | WebGPUEngine, optio
     // At a prop its plates take the keys, Escape included; a key held down repeats nothing here.
     if (using || e.repeat || e.target instanceof HTMLInputElement) return;
     const action = bindings.actionFor(e.code);
-    // On the street: the interact key, Enter or Space steps inside (src/main.ts); the full-screen key still works.
-    if (state.current === 'title' && (e.code === 'Enter' || e.code === 'Space' || action === 'interact')) {
+    // On the street: the interact key steps inside; the full-screen key still works.
+    if (state.current === 'title' && action === 'interact') {
       options.onStepInside?.();
       e.preventDefault();
       return;

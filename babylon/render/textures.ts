@@ -2,8 +2,15 @@
 // ProceduralTextures instead of pixel by pixel in the loading worker. Each surface is one function
 // of (u, v) giving a colour, a height and a roughness; the same function is evaluated in a fragment
 // shader (GLSL for WebGL2, WGSL for WebGPU), once (refreshRate 0), into three textures: the colour
-// map (sRGB), the normal map (derived from the heights of the four neighbouring texels, wrapping,
-// as bake.ts does) and the roughness map (glTF packing: roughness in green, metalness 0 in blue).
+// map (sRGB), the roughness map (glTF packing: roughness in green, metalness 0 in blue; its red, which
+// the materials do not read, holds the height) and the normal map, derived from those heights at the
+// four neighbouring texels, wrapping, as bake.ts does.
+//
+// Compiling: one shader a surface (PATTERN, a define), calling its function once a pixel; the colour
+// and roughness maps share it (half floats both, one pipeline), and every normal map shares one small
+// shader that reads the heights. Measured on Windows (Chrome, D3D12): all ten surfaces in one shader,
+// called six times a pixel (the normal map sampled the surface four times), took the browser's GPU
+// process 4.5 to 8.6 s to compile, a synchronous pipeline that held up every other one behind it.
 //
 // Exactness against the worker's arrays:
 // - TileNoise's table is a counter-based hash (core/math.ts seeded(): the i-th value depends only on
@@ -59,7 +66,6 @@ const GLSL = /* glsl */ `
 precision highp float;
 precision highp int;
 varying vec2 vUV;
-uniform float pattern;
 uniform float channel;
 uniform float size;
 uniform float strength;
@@ -246,33 +252,35 @@ Texel brick(float u, float v) {
   vec3 c = (br * bk + vec3(mortar * 0.92, mortar * 0.88, mortar * 0.8) * (1.0 - bk)) * dirt;
   return Texel(c, bk * (0.75 + grit * 0.25), 0.8 + grit * 0.15 + (1.0 - bk) * 0.05);
 }
+// The surface this shader draws (PATTERN, a define): only its code is compiled.
 Texel surface(vec2 uv) {
-  int p = int(pattern + 0.5);
-  if (p == 0) return planks(uv.x, uv.y);
-  if (p == 1) return woodGrain(uv.x, uv.y);
-  if (p == 2) return damask(uv.x, uv.y);
-  if (p == 3) return plaster(uv.x, uv.y);
-  if (p == 4) return cloth(uv.x, uv.y, 1.0, 61u);
-  if (p == 5) return cloth(uv.x, uv.y, 0.25, 67u);
-  if (p == 6) return straw(uv.x, uv.y);
-  if (p == 7) return rug(uv.x, uv.y);
-  if (p == 8) return runner(uv.x, uv.y);
+#if PATTERN == 0
+  return planks(uv.x, uv.y);
+#elif PATTERN == 1
+  return woodGrain(uv.x, uv.y);
+#elif PATTERN == 2
+  return damask(uv.x, uv.y);
+#elif PATTERN == 3
+  return plaster(uv.x, uv.y);
+#elif PATTERN == 4
+  return cloth(uv.x, uv.y, 1.0, 61u);
+#elif PATTERN == 5
+  return cloth(uv.x, uv.y, 0.25, 67u);
+#elif PATTERN == 6
+  return straw(uv.x, uv.y);
+#elif PATTERN == 7
+  return rug(uv.x, uv.y);
+#elif PATTERN == 8
+  return runner(uv.x, uv.y);
+#elif PATTERN == 9
   return brick(uv.x, uv.y);
+#endif
 }
 
+// The colour map (channel 0), or the roughness map with the height in red (channel 1).
 void main(void) {
-  int ch = int(channel + 0.5);
-  if (ch == 0) {
-    gl_FragColor = vec4(clamp(surface(vUV).c, 0.0, 1.0), 1.0);
-  } else if (ch == 2) {
-    gl_FragColor = vec4(1.0, clamp(surface(vUV).r, 0.0, 1.0), 0.0, 1.0);
-  } else {
-    float px = 1.0 / size;
-    float dx = (surface(vec2(fract(vUV.x + px), vUV.y)).h - surface(vec2(fract(vUV.x - px), vUV.y)).h) * strength * (size / 256.0);
-    float dy = (surface(vec2(vUV.x, fract(vUV.y + px))).h - surface(vec2(vUV.x, fract(vUV.y - px))).h) * strength * (size / 256.0);
-    float inv = 1.0 / length(vec3(dx, dy, 1.0));
-    gl_FragColor = clamp(vec4(-dx * inv * 0.5 + 0.5, -dy * inv * 0.5 + 0.5, inv * 0.5 + 0.5, 1.0), 0.0, 1.0);
-  }
+  Texel t = surface(vUV);
+  gl_FragColor = channel < 0.5 ? vec4(clamp(t.c, 0.0, 1.0), 1.0) : vec4(t.h, clamp(t.r, 0.0, 1.0), 0.0, 1.0);
 }
 `;
 
@@ -280,7 +288,6 @@ void main(void) {
 // WGSL (WebGPU): the same functions, line for line.
 const WGSL = /* wgsl */ `
 varying vUV: vec2f;
-uniform pattern: f32;
 uniform channel: f32;
 uniform size: f32;
 uniform strength: f32;
@@ -470,44 +477,91 @@ fn brick(u: f32, v: f32) -> Texel {
   let c = (br * bk + vec3f(mortar * 0.92, mortar * 0.88, mortar * 0.8) * (1.0 - bk)) * dirt;
   return Texel(c, bk * (0.75 + grit * 0.25), 0.8 + grit * 0.15 + (1.0 - bk) * 0.05);
 }
+// The surface this shader draws (PATTERN, a define), as in the GLSL.
 fn surface(uv: vec2f) -> Texel {
-  let p = i32(uniforms.pattern + 0.5);
-  if (p == 0) { return planks(uv.x, uv.y); }
-  if (p == 1) { return woodGrain(uv.x, uv.y); }
-  if (p == 2) { return damask(uv.x, uv.y); }
-  if (p == 3) { return plaster(uv.x, uv.y); }
-  if (p == 4) { return cloth(uv.x, uv.y, 1.0, 61u); }
-  if (p == 5) { return cloth(uv.x, uv.y, 0.25, 67u); }
-  if (p == 6) { return straw(uv.x, uv.y); }
-  if (p == 7) { return rug(uv.x, uv.y); }
-  if (p == 8) { return runner(uv.x, uv.y); }
+#if PATTERN == 0
+  return planks(uv.x, uv.y);
+#elif PATTERN == 1
+  return woodGrain(uv.x, uv.y);
+#elif PATTERN == 2
+  return damask(uv.x, uv.y);
+#elif PATTERN == 3
+  return plaster(uv.x, uv.y);
+#elif PATTERN == 4
+  return cloth(uv.x, uv.y, 1.0, 61u);
+#elif PATTERN == 5
+  return cloth(uv.x, uv.y, 0.25, 67u);
+#elif PATTERN == 6
+  return straw(uv.x, uv.y);
+#elif PATTERN == 7
+  return rug(uv.x, uv.y);
+#elif PATTERN == 8
+  return runner(uv.x, uv.y);
+#elif PATTERN == 9
   return brick(uv.x, uv.y);
+#endif
 }
 
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
-  let uv = fragmentInputs.vUV;
-  let ch = i32(uniforms.channel + 0.5);
-  if (ch == 0) {
-    fragmentOutputs.color = vec4f(clamp(surface(uv).c, vec3f(0.0), vec3f(1.0)), 1.0);
-  } else if (ch == 2) {
-    fragmentOutputs.color = vec4f(1.0, clamp(surface(uv).r, 0.0, 1.0), 0.0, 1.0);
+  let t = surface(fragmentInputs.vUV);
+  if (uniforms.channel < 0.5) {
+    fragmentOutputs.color = vec4f(clamp(t.c, vec3f(0.0), vec3f(1.0)), 1.0);
   } else {
-    let px = 1.0 / uniforms.size;
-    let scale = uniforms.strength * (uniforms.size / 256.0);
-    let dx = (surface(vec2f(fract(uv.x + px), uv.y)).h - surface(vec2f(fract(uv.x - px), uv.y)).h) * scale;
-    let dy = (surface(vec2f(uv.x, fract(uv.y + px))).h - surface(vec2f(uv.x, fract(uv.y - px))).h) * scale;
-    let inv = 1.0 / length(vec3f(dx, dy, 1.0));
-    fragmentOutputs.color = clamp(vec4f(-dx * inv * 0.5 + 0.5, -dy * inv * 0.5 + 0.5, inv * 0.5 + 0.5, 1.0), vec4f(0.0), vec4f(1.0));
+    fragmentOutputs.color = vec4f(t.h, clamp(t.r, 0.0, 1.0), 0.0, 1.0);
   }
 }
 `;
 
-const SHADER = 'houseSurface';
-/** Puts the surface shader in Babylon's shader store, in both languages, once. */
+// ---------------------------------------------------------------------------------------------
+// The normal map, from the heights in the roughness map's red: the four neighbouring texels, wrapping
+// (the map repeats), at full size (level 0), as bake.ts does from its height array.
+const NORMAL_GLSL = /* glsl */ `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D heights;
+uniform float size;
+uniform float strength;
+
+float h(vec2 uv) { return texture2DLodEXT(heights, fract(uv), 0.0).r; }
+
+void main(void) {
+  float px = 1.0 / size;
+  float scale = strength * (size / 256.0);
+  float dx = (h(vUV + vec2(px, 0.0)) - h(vUV - vec2(px, 0.0))) * scale;
+  float dy = (h(vUV + vec2(0.0, px)) - h(vUV - vec2(0.0, px))) * scale;
+  float inv = 1.0 / length(vec3(dx, dy, 1.0));
+  gl_FragColor = clamp(vec4(-dx * inv * 0.5 + 0.5, -dy * inv * 0.5 + 0.5, inv * 0.5 + 0.5, 1.0), 0.0, 1.0);
+}
+`;
+const NORMAL_WGSL = /* wgsl */ `
+varying vUV: vec2f;
+var heightsSampler: sampler;
+var heights: texture_2d<f32>;
+uniform size: f32;
+uniform strength: f32;
+
+fn h(uv: vec2f) -> f32 { return textureSampleLevel(heights, heightsSampler, fract(uv), 0.0).r; }
+
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let uv = fragmentInputs.vUV;
+  let px = 1.0 / uniforms.size;
+  let scale = uniforms.strength * (uniforms.size / 256.0);
+  let dx = (h(uv + vec2f(px, 0.0)) - h(uv - vec2f(px, 0.0))) * scale;
+  let dy = (h(uv + vec2f(0.0, px)) - h(uv - vec2f(0.0, px))) * scale;
+  let inv = 1.0 / length(vec3f(dx, dy, 1.0));
+  fragmentOutputs.color = clamp(vec4f(-dx * inv * 0.5 + 0.5, -dy * inv * 0.5 + 0.5, inv * 0.5 + 0.5, 1.0), vec4f(0.0), vec4f(1.0));
+}
+`;
+
+const SHADER = 'houseSurface', NORMAL = 'houseSurfaceNormal';
+/** Puts the surface shaders in Babylon's shader store, in both languages, once. */
 function register(): void {
-  if (!ShaderStore.ShadersStore[`${SHADER}PixelShader`]) ShaderStore.ShadersStore[`${SHADER}PixelShader`] = GLSL;
-  if (!ShaderStore.ShadersStoreWGSL[`${SHADER}PixelShader`]) ShaderStore.ShadersStoreWGSL[`${SHADER}PixelShader`] = WGSL;
+  for (const [name, glsl, wgsl] of [[SHADER, GLSL, WGSL], [NORMAL, NORMAL_GLSL, NORMAL_WGSL]] as const) {
+    if (!ShaderStore.ShadersStore[`${name}PixelShader`]) ShaderStore.ShadersStore[`${name}PixelShader`] = glsl;
+    if (!ShaderStore.ShadersStoreWGSL[`${name}PixelShader`]) ShaderStore.ShadersStoreWGSL[`${name}PixelShader`] = wgsl;
+  }
 }
 
 /** The three maps of a PBR surface, as bake.ts's maps() gives them. */
@@ -517,8 +571,6 @@ export interface SurfaceMaps {
   roughnessMap: Texture;
 }
 
-const CHANNELS = ['colour', 'normal', 'rough'] as const;
-
 /**
  * The three maps of surface `name`, drawn once on the GPU. Repeating, trilinear with mipmaps and
  * 8x anisotropy (bake.ts finish()); the colour map is sRGB, the other two linear.
@@ -527,24 +579,44 @@ export function surfaceMaps(scene: Scene, name: SurfaceName): SurfaceMaps {
   register();
   const s = SURFACES[name];
   const language = scene.getEngine().isWebGPU ? ShaderLanguage.WGSL : ShaderLanguage.GLSL;
-  const [map, normalMap, roughnessMap] = CHANNELS.map((channel, i) => {
-    const t = new ProceduralTexture(`${name}:${channel}`, s.size, SHADER, scene, {
+  // Colour and roughness: half floats both, so they share one pipeline, and the heights keep their
+  // precision for the normal map (8 bits would step its slopes).
+  const make = (map: string, shader: string, type: number): ProceduralTexture => {
+    const t = new ProceduralTexture(`${name}:${map}`, s.size, shader, scene, {
       shaderLanguage: language,
       samplingMode: Texture.TRILINEAR_SAMPLINGMODE,
       generateMipMaps: true,
-      type: Constants.TEXTURETYPE_UNSIGNED_BYTE,
+      type,
       format: Constants.TEXTUREFORMAT_RGBA,
-    }, true, false, Constants.TEXTURETYPE_UNSIGNED_BYTE);
-    t.setFloat('pattern', s.pattern);
-    t.setFloat('channel', i);
-    t.setFloat('size', s.size);
-    t.setFloat('strength', s.strength);
-    t.setFloats('hashes', hashesFor(name));
+    }, true, false, type);
     t.refreshRate = 0; // drawn once
     t.wrapU = t.wrapV = Texture.WRAP_ADDRESSMODE;
     t.anisotropicFilteringLevel = 8;
-    t.gammaSpace = channel === 'colour';
+    t.setFloat('size', s.size);
+    // Drawn here (draw(), below), never by the scene's frames: off the scene's list.
+    scene.proceduralTextures.splice(scene.proceduralTextures.indexOf(t), 1);
     return t;
-  });
+  };
+  const surface = (map: string, channel: number): ProceduralTexture => {
+    const t = make(map, SHADER, Constants.TEXTURETYPE_HALF_FLOAT);
+    t.defines = `#define PATTERN ${s.pattern}\n`;
+    t.setFloat('channel', channel);
+    t.setFloats('hashes', hashesFor(name));
+    return t;
+  };
+  const map = surface('colour', 0), roughnessMap = surface('rough', 1);
+  map.gammaSpace = true;
+  roughnessMap.gammaSpace = false;
+  const normalMap = make('normal', NORMAL, Constants.TEXTURETYPE_UNSIGNED_BYTE);
+  normalMap.gammaSpace = false;
+  normalMap.setTexture('heights', roughnessMap);
+  normalMap.setFloat('strength', s.strength);
+  // Each is drawn once, as soon as its shader is ready, while the house is still being built, rather
+  // than by the scene's first frame: its pipeline is a synchronous one, which the browser's GPU process
+  // compiles before anything sent after it, so made at the first frame these held up every pipeline
+  // of the scene. The normal map after the heights it reads.
+  const draw = (t: ProceduralTexture, then?: () => void): void => t.executeWhenReady(() => { t.render(); then?.(); });
+  draw(map);
+  draw(roughnessMap, () => draw(normalMap));
   return { map, normalMap, roughnessMap };
 }

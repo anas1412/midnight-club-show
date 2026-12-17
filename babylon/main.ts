@@ -618,7 +618,7 @@ function propCameraUpdate(dt: number): void {
 }
 
 let time = 0;
-/** True while loading draws each room in turn (drawEveryRoom). */
+/** True while loading dresses the guests for every room or draws each room in turn (dressForEveryRoom, drawEveryRoom). */
 let warming = false;
 /** The camera the arrival last asked for: the follow camera is taken up when it asks for it, and C still switches in the house. */
 let wayCamera: 'street' | 'follow' = 'street';
@@ -729,6 +729,13 @@ async function mirrorReady(): Promise<void> {
   house.atmosphere.update({ eye: house.hall.mirror.glass.getAbsolutePosition(), doorOpen: 1, showLevel: 0 });
   while (!reflection.isReadyForRendering()) await new Promise((r) => setTimeout(r, 16));
 }
+/** Resolves once `frames` more frames have been drawn. */
+function framesDrawn(frames: number): Promise<void> {
+  return new Promise<void>((done) => {
+    let n = 0;
+    const watch = scene.onAfterRenderObservable.add(() => { if (++n >= frames) { scene.onAfterRenderObservable.remove(watch); done(); } });
+  });
+}
 /** Resolves once no WebGPU pipeline has been pending for `frames` frames in a row (at once on WebGL). */
 function pipelinesSettled(frames: number): Promise<void> {
   return new Promise<void>((done) => {
@@ -763,7 +770,10 @@ async function drawEveryRoom(guests: Guest[]): Promise<void> {
     camera.position.copyFrom(eyes[room]);
     house.atmosphere.update({ eye: eyes[room], doorOpen: 1, showLevel: 0 });
     for (const g of guests) house.enter(g, g.meshes, materialsOf(g.meshes), room, true);
-    await pipelinesSettled(10);
+    // Drawn long enough to ask for its pipelines (every shader is compiled already: whenReadyAsync),
+    // not until they are built: the GPU process builds the three rooms' together, not one room's
+    // after another's (measured: 3.2 s of loading waiting room by room).
+    await framesDrawn(3);
   }
   scene.skipFrustumClipping = false;
   camera.position.copyFrom(from);
@@ -772,13 +782,21 @@ async function drawEveryRoom(guests: Guest[]): Promise<void> {
   for (const g of guests) house.enter(g, g.meshes, materialsOf(g.meshes), house.bounce.roomAt(g.root.position), true);
   house.atmosphere.update({ eye: from, doorOpen: house.doorway.progress, showLevel: 0 });
   warming = false;
+  await pipelinesSettled(10);
 }
 // The baked bounce first: every shader below is compiled once, with its room's light.
 if (!baking) { curtain.progress(0.5, 'Catching the light'); await house.bounce.ready; }
-curtain.progress(0.6, 'Dressing for every room');
-await dressForEveryRoom([walker, stander]);
+// The loop first: the browser builds the pipelines of what is drawn in its GPU process, one after
+// another (measured: about 0.4 s each, 42 of them, the most of loading), and the main thread has
+// nothing to do meanwhile. Drawing from here sets that going while the guests' shaders for every
+// room are made below (their light is laid out alike in every room: one shader each, world/index.ts enter()).
 engine.runRenderLoop(() => scene.render());
 log('Render loop started; waiting for the scene to be ready');
+curtain.progress(0.6, 'Dressing for every room');
+// The frame's own update stands aside meanwhile: the rooms shown and the guests' light are the dressing's.
+warming = true;
+await dressForEveryRoom([walker, stander]);
+warming = false;
 await scene.whenReadyAsync();
 curtain.progress(0.7, 'Lighting the house');
 await look?.ready;
@@ -821,6 +839,9 @@ if (snapshot && snapshotWanted) {
 // The room is shown once nothing is left to compile (WebGPU; WebGL compiles its programs while the scene gets ready).
 await pipelinesSettled(30);
 engine.hideLoadingUI();
+// Babylon takes the keys from its canvas only (InputManager): the canvas has the focus from the first
+// frame shown, so E steps inside without a click first (a click on the street does nothing).
+engine.getRenderingCanvas()?.focus({ preventScroll: true });
 log('Loading screen hidden: every pipeline compiled');
 // The camera comes up the garden path from the gate now that there is something to see.
 way.restart();

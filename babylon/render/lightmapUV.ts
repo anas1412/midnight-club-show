@@ -86,14 +86,25 @@ export function unwrap(meshes: Mesh[], texelsPerMetre: number, maxSize = 4096): 
       const a = wp[idx[t * 3]], b = wp[idx[t * 3 + 1]], c = wp[idx[t * 3 + 2]];
       axis.push(dominant(Vector3.Cross(b.subtract(a), c.subtract(a))));
     }
-    // Triangles joined by an edge (by position: a merged mesh repeats vertices at hard edges).
-    const key = (v: Vector3): string => `${Math.round(v.x * 1e4)},${Math.round(v.y * 1e4)},${Math.round(v.z * 1e4)}`;
-    const vkey = wp.map(key);
-    const byEdge = new Map<string, number[]>();
+    // Triangles joined by an edge (by position: a merged mesh repeats vertices at hard edges). Each
+    // position, to a tenth of a millimetre, gets a number, and an edge the pair of its ends' numbers:
+    // the same joins as by text keys, without a string for every vertex and edge (a second of loading).
+    const ids = new Map<string, number>();
+    const vid = wp.map((v) => {
+      const k = `${Math.round(v.x * 1e4)},${Math.round(v.y * 1e4)},${Math.round(v.z * 1e4)}`;
+      let id = ids.get(k);
+      if (id === undefined) ids.set(k, (id = ids.size));
+      return id;
+    });
+    const span = ids.size;
+    const edgeOf = (t: number, e: number): number => {
+      const a = vid[idx[t * 3 + e]], b = vid[idx[t * 3 + ((e + 1) % 3)]];
+      return a < b ? a * span + b : b * span + a;
+    };
+    const byEdge = new Map<number, number[]>();
     for (let t = 0; t < triCount; t++) {
       for (let e = 0; e < 3; e++) {
-        const k1 = vkey[idx[t * 3 + e]], k2 = vkey[idx[t * 3 + ((e + 1) % 3)]];
-        const k = k1 < k2 ? `${k1}|${k2}` : `${k2}|${k1}`;
+        const k = edgeOf(t, e);
         let list = byEdge.get(k);
         if (!list) byEdge.set(k, (list = []));
         list.push(t);
@@ -101,10 +112,7 @@ export function unwrap(meshes: Mesh[], texelsPerMetre: number, maxSize = 4096): 
     }
     const neighbours = (t: number): number[] => {
       const out: number[] = [];
-      for (let e = 0; e < 3; e++) {
-        const k1 = vkey[idx[t * 3 + e]], k2 = vkey[idx[t * 3 + ((e + 1) % 3)]];
-        for (const n of byEdge.get(k1 < k2 ? `${k1}|${k2}` : `${k2}|${k1}`)!) if (n !== t) out.push(n);
-      }
+      for (let e = 0; e < 3; e++) for (const n of byEdge.get(edgeOf(t, e))!) if (n !== t) out.push(n);
       return out;
     };
     const taken = new Uint8Array(triCount);
@@ -169,14 +177,15 @@ export function unwrap(meshes: Mesh[], texelsPerMetre: number, maxSize = 4096): 
     const out = new Map(kinds.map((k) => [k, [] as number[]]));
     const uv2: number[] = [];
     const indices: number[] = new Array(idx.length);
-    const made = new Map<string, number>();
+    // A vertex of the mesh, once in each chart that uses it (numbered as vertex * charts + chart).
+    const made = new Map<number, number>();
     let count = 0;
     for (const ci of perMesh[mi]) {
       const c = charts[ci];
       for (const t of c.tris) {
         for (let e = 0; e < 3; e++) {
           const v = idx[t * 3 + e];
-          const k = `${v}:${ci}`;
+          const k = v * charts.length + ci;
           let n = made.get(k);
           if (n === undefined) {
             n = count++;
