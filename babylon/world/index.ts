@@ -6,7 +6,7 @@
 // the hall and the cinema each keep their own light, and each has its own bounce.
 import { atmosphere, type Atmosphere } from './atmosphere';
 import {
-  Constants, Mesh, PBRMaterial, Quaternion, Vector3, WebGPUEngine, type AbstractMesh, type Light, type Material, type Node, type Scene, type ShadowGenerator, TransformNode,
+  ClusteredLightContainer, Constants, Mesh, PBRMaterial, Quaternion, Vector3, WebGPUEngine, type AbstractMesh, type Light, type Material, type Node, type Scene, type ShadowGenerator, TransformNode,
 } from '@babylonjs/core';
 import type { Quality } from '../../src/render/quality';
 import { HALL, UP } from '../../src/world/layout';
@@ -20,6 +20,7 @@ import { buildExterior, type Exterior } from './exterior';
 import { frontDoor, type FrontDoor } from './fixtures';
 import { buildHall, type Hall } from './hall';
 import type { Kit } from './kit';
+import { RoomLightsPlugin } from '../plugins';
 import { AMBER, houseLights, type HouseLights } from './lights';
 import { buildRoom, ROOM, type Room } from './room';
 import { SCREEN, showScreen, type ShowScreen } from './screen';
@@ -245,8 +246,6 @@ export async function buildHouse(scene: Scene, quality: Quality, bounceFrom: Bou
   const engine = scene.getEngine();
   /** The room each thing that moves about is in (enter()). */
   const rooms = new Map<object, RoomName>();
-  /** Whether the floor lamps are among the cinema's shadowless lights (every room baked). */
-  let lampsKept = false;
   const ROOMS = ['cinema', 'hall', 'street'] as const;
   return {
     lightmaps,
@@ -279,14 +278,12 @@ export async function buildHouse(scene: Scene, quality: Quality, bounceFrom: Bou
       if (done.length === ROOMS.length) {
         for (const gen of lights.shadows) gen.dispose();
         lights.shadows.length = 0;
-        for (const lamp of lights.lamps) lamp.excludedMeshes.push(...hallMeshes);
-        lights.shadowless.cinema.push(...lights.lamps);
-        lampsKept = true;
+        lights.clusterLamps();
       }
       return done;
     },
     mats, textures: tex, statics, casters, moving, screen, room, hall, street, door, doorway: opener, houseLights: lights,
-    lights: lights.all,
+    get lights() { return lights.all; },
     shadows: lights.shadows,
     atmosphere: air,
     bounce: light,
@@ -294,17 +291,23 @@ export async function buildHouse(scene: Scene, quality: Quality, bounceFrom: Bou
       const was = rooms.get(key);
       let changed = light.follow(key, materials, place, force);
       if (was !== place || force) {
-        for (const r of ['cinema', 'hall', 'street'] as const) {
-          if (r === place) lights.includeRoom(r, meshes); else lights.excludeRoom(r, meshes);
-        }
-        // Out on the street, out of the floor lamps' light (see above); back in, in it again.
-        for (const lamp of lampsKept ? [] : lights.lamps) {
-          const out = lamp.excludedMeshes;
-          for (const m of meshes) {
-            const i = out.indexOf(m);
-            if (place === 'street' && i < 0) out.push(m);
-            else if (place !== 'street' && i >= 0) out.splice(i, 1);
-          }
+        // Its lights are laid out alike in every room, so it has one shader everywhere (each other
+        // layout is a pipeline the GPU builds, about a second each on Windows): its room's cluster, and
+        // every light a cluster cannot hold (the floor lamps while they cast shadows, the TV's and the
+        // screen's area lights, the moon), those not of its room weighed 0 (plugins.ts RoomLightsPlugin).
+        // The other rooms' clusters stay off it: three clusters compile in half a second more than one.
+        // A mesh puts a light let back in at the end of its lights (AbstractMesh._resyncLightSource), so
+        // every cluster leaves first and its room's comes back last: the same order whichever room it
+        // was in. Each excludedMeshes set is one resync.
+        const these = new Set<AbstractMesh>(meshes);
+        const without = (l: Light): AbstractMesh[] => l.excludedMeshes.filter((m) => !these.has(m));
+        for (const l of lights.all) l.excludedMeshes = l instanceof ClusteredLightContainer ? [...without(l), ...meshes] : without(l);
+        lights.clusters[place].excludedMeshes = without(lights.clusters[place]);
+        const mine = new Set<Light>([...lights.shadowless[place], ...(place === 'cinema' ? lights.lamps : [])]);
+        for (const mat of materials) {
+          if (!(mat instanceof PBRMaterial)) continue;
+          const weigh = (mat.pluginManager?.getPlugin('RoomLights') as RoomLightsPlugin | null) ?? new RoomLightsPlugin(mat);
+          weigh.reaches = (l) => mine.has(l);
         }
         rooms.set(key, place);
         changed = true;

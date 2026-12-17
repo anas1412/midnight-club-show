@@ -43,7 +43,12 @@ export interface HouseLights {
   excludeRoom(room: RoomName, meshes: AbstractMesh[]): void;
   /** Lets a room's shadowless light reach `meshes` again. */
   includeRoom(room: RoomName, meshes: AbstractMesh[]): void;
-  /** All of them. */
+  /**
+   * The floor lamps' pools into the cinema's cluster, for when nothing needs their shadows (every
+   * room's light baked): two lights fewer in the shader of everything that moves about the house.
+   */
+  clusterLamps(): void;
+  /** All of them, as the scene has them: the lamps' pools stop being lights of their own once in the cinema's cluster. */
   all: Light[];
 }
 
@@ -78,8 +83,15 @@ export function houseLights(scene: Scene, shadowSize: number): HouseLights {
     street: new ClusteredLightContainer('streetLamps', [], scene),
   };
   for (const c of Object.values(clusters)) if (!c.isSupported) throw new Error('Clustered lighting is not supported on this device: the house cannot be lit');
+  // The clusters last among the scene's lights. A mesh that moves about the house has its room's
+  // cluster only, put back at the end of its lights as it changes room (world/index.ts enter()); its
+  // lights are in the scene's order when Babylon lists them afresh. Clusters last in both: one order,
+  // so one shader, whichever way its lights were last listed.
+  scene.requireLightSorting = true;
+  for (const c of Object.values(clusters)) c.renderPriority = -1;
   const lamps = made.map((m) => m.pool);
   const shadowless: Record<RoomName, Light[]> = { cinema: [clusters.cinema], hall: [clusters.hall], street: [clusters.street] };
+  let clustered = false;
   return {
     lamps,
     shadows: made.map((m) => m.shadow),
@@ -97,6 +109,16 @@ export function houseLights(scene: Scene, shadowSize: number): HouseLights {
         for (const m of meshes) { const i = out.indexOf(m); if (i >= 0) out.splice(i, 1); }
       }
     },
-    get all() { return [...lamps, ...shadowless.cinema, ...shadowless.hall, ...shadowless.street]; },
+    clusterLamps() {
+      for (const lamp of lamps) {
+        lamp.shadowEnabled = false;
+        clusters.cinema.addLight(lamp);
+        // addLight() only warns when it refuses a light.
+        if (!clusters.cinema.lights.includes(lamp)) throw new Error(`${lamp.name} cannot join the cinema's cluster`);
+      }
+      // In the cinema's light: the cluster is in its shadowless lights.
+      clustered = true;
+    },
+    get all() { return [...(clustered ? [] : lamps), ...shadowless.cinema, ...shadowless.hall, ...shadowless.street]; },
   };
 }

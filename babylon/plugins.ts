@@ -3,7 +3,7 @@
 // material, the way the plan's phase 3c says. Each is written in GLSL (WebGL2) and WGSL (WebGPU),
 // following Babylon's own plugins: a per-instance attribute for the fur's layers (as
 // DitheredTileFadeMaterialPlugin has), uniforms in the material's uniform buffer.
-import { MaterialPluginBase, ShaderLanguage, type AbstractMesh, type Material, type MaterialDefines, type Scene, type UniformBuffer } from '@babylonjs/core';
+import { MaterialPluginBase, ShaderLanguage, type AbstractEngine, type AbstractMesh, type Light, type Material, type MaterialDefines, type Scene, type SubMesh, type UniformBuffer } from '@babylonjs/core';
 
 /**
  * Fur as layers (shells) stacked out from the skin, each showing only the strands tall enough to
@@ -420,5 +420,66 @@ export class SteadyDefinesPlugin extends MaterialPluginBase {
 
   override getClassName(): string {
     return 'SteadyDefinesPlugin';
+  }
+}
+
+/**
+ * Which of a mesh's lights reach it, as numbers in its uniforms rather than as its light list.
+ *
+ * Something that moves about the house (a guest, a plate) is lit by the room it stands in only. Kept
+ * to it by each light's excludedMeshes, its light list changed from room to room, and each list is a
+ * shader of its own: every guest material was compiled three times, and on Windows the browser's GPU
+ * process builds each pipeline in about 0.45 s, one at a time (measured: 75 pipelines, most of the
+ * load). With this plugin every light of the house stays on the mesh, one shader everywhere, and a
+ * light not of its room is weighed 0: its contribution's shadow factor is multiplied by the room's
+ * mask, before it is added (Babylon's lightFragment, `aggShadow+=shadow`, the same for every light).
+ * Up to 8 lights (two vec4 masks), the house's live lights.
+ */
+export class RoomLightsPlugin extends MaterialPluginBase {
+  /** Whether a light lights this material's meshes now (their room's). */
+  reaches: (light: Light) => boolean = () => true;
+
+  constructor(material: Material) {
+    super(material, 'RoomLights', 310, { ROOMLIGHTS: false });
+    this._enable(true);
+  }
+
+  override isCompatible(language: ShaderLanguage): boolean {
+    return language === ShaderLanguage.GLSL || language === ShaderLanguage.WGSL;
+  }
+
+  override prepareDefines(defines: MaterialDefines): void {
+    defines.ROOMLIGHTS = true;
+  }
+
+  override getUniforms() {
+    return {
+      ubo: [{ name: 'roomLightsA', size: 4, type: 'vec4' }, { name: 'roomLightsB', size: 4, type: 'vec4' }],
+      fragment: 'uniform vec4 roomLightsA;\nuniform vec4 roomLightsB;',
+    };
+  }
+
+  override bindForSubMesh(ubo: UniformBuffer, _scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
+    const lights = subMesh.getMesh().lightSources;
+    if (lights.length > 8) throw new Error(`RoomLightsPlugin: ${lights.length} lights on ${subMesh.getMesh().name}; it weighs 8 at most`);
+    const w = (i: number): number => (i < lights.length && this.reaches(lights[i]) ? 1 : 0);
+    ubo.updateFloat4('roomLightsA', w(0), w(1), w(2), w(3));
+    ubo.updateFloat4('roomLightsB', w(4), w(5), w(6), w(7));
+  }
+
+  override getClassName(): string {
+    return 'RoomLightsPlugin';
+  }
+
+  override getCustomCode(shaderType: string, language = ShaderLanguage.GLSL): Record<string, string> | null {
+    if (shaderType !== 'fragment') return null;
+    const wgsl = language === ShaderLanguage.WGSL;
+    return {
+      CUSTOM_FRAGMENT_DEFINITIONS: wgsl
+        ? 'fn roomLight(i: i32) -> f32 { if (i < 4) { return uniforms.roomLightsA[i]; } return uniforms.roomLightsB[i - 4]; }'
+        : 'float roomLight(int i) { if (i < 4) return roomLightsA[i]; return roomLightsB[i - 4]; }',
+      // Each light's block, from its colour hook to where its shadow is counted: the light's own index is in the hook's name.
+      '!(#define CUSTOM_LIGHT(\\d+)_COLOR[\\s\\S]*?)aggShadow\\+=shadow;': '$1shadow*=roomLight($2);aggShadow+=shadow;',
+    };
   }
 }
