@@ -51,6 +51,8 @@ export function mergeRigid(bones: Bone[]): void {
       joined.receiveShadow = first.receiveShadow;
       joined.visible = first.visible;
       Object.assign(joined.userData, first.userData);
+      // The layers too: a part kept out of the occlusion stays out once joined (render/layers.ts).
+      joined.layers.mask = first.layers.mask;
       bone.add(joined);
     }
   }

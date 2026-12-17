@@ -1,15 +1,19 @@
-import { CylinderGeometry, ExtrudeGeometry, Frustum, Group, Matrix4, Shape, ShapeGeometry, TorusGeometry, type Camera, type Scene, type WebGLRenderer } from 'three';
-import { Reflector } from 'three/addons/objects/Reflector.js';
+import { CylinderGeometry, ExtrudeGeometry, Group, Mesh, MeshBasicNodeMaterial, Shape, ShapeGeometry, TorusGeometry, type Camera } from 'three/webgpu';
+import { color, reflector } from 'three/tsl';
+import { skipOcclusion } from '../../render/layers';
 import { add, rbox, turned } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
 import { PALETTE } from '../prop';
 
 export interface MirrorProp {
   object: Group;
-  /** Redraws what the glass shows. Call once a frame, before the room is drawn. */
-  refresh(renderer: WebGLRenderer, scene: Scene, camera: Camera): void;
-  /** Sets the height of the reflected picture, in pixels. */
-  setPixels(pixels: number): void;
+  /**
+   * Whether the glass is drawn, and so reflects (only from inside, below the landing). Call once
+   * a frame with the camera the room is drawn with: the reflection sees what it sees.
+   */
+  setActive(on: boolean, camera: Camera): void;
+  /** Sets the height of the reflected picture, in pixels, for a window `screenHeight` pixels high. */
+  setPixels(pixels: number, screenHeight: number): void;
 }
 
 /**
@@ -71,31 +75,34 @@ export function pierGlass(mats: Materials, pixels: number): MirrorProp {
   pane.moveTo(-R, foot); pane.lineTo(R, foot); pane.lineTo(R, spring);
   pane.absarc(0, spring, R, 0, Math.PI, false);
   pane.closePath();
-  const height = spring + R - foot;
-  const widthFor = (tall: number): number => Math.round(tall * (R * 2) / height);
-  const glass = new Reflector(new ShapeGeometry(pane, 28), {
-    textureWidth: widthFor(pixels), textureHeight: pixels, color: 0x8f8a80, clipBias: 0.003, multisample: 0,
-  });
+  // The reflection is one more drawing of the whole room: once a frame (bounces: false makes it a
+  // per-frame update, not one for every pass that draws the glass), and only while the glass is drawn.
+  // Its size is a share of the window's (resolutionScale), set from the quality's height in pixels.
+  const reflection = reflector({ resolutionScale: 0.5, bounces: false, generateMipmaps: false, samples: 0 });
+  const glass = new Mesh(new ShapeGeometry(pane, 28), new MeshBasicNodeMaterial({ colorNode: reflection.mul(color(0x8f8a80)) }));
   glass.position.z = 0.121;
-  // The reflection is one more drawing of the whole room. Left to itself it would be redone
-  // for every pass of every frame, so it is drawn here on request instead.
-  const reflect = glass.onBeforeRender;
-  glass.onBeforeRender = () => {};
+  // The glass's own plane is the mirror's: the reflector's target faces +Z with it.
+  glass.add(reflection.target);
+  // It casts no shadow and sits out of the occlusion's pre-pass: no other pass draws it.
+  glass.castShadow = false;
+  skipOcclusion(glass);
   // Kept out of the merge of still meshes: it carries its own shader.
   const holder = new Group();
   holder.userData.dynamic = true;
   holder.add(glass);
   g.add(holder);
 
-  const frustum = new Frustum(), m = new Matrix4();
+  const setPixels = (tall: number, screenHeight: number): void => {
+    reflection.reflector.resolutionScale = Math.min(1, tall / Math.max(1, screenHeight));
+  };
+  setPixels(pixels, innerHeight * devicePixelRatio);
   return {
     object: g,
-    refresh(renderer, scene, camera) {
-      camera.updateMatrixWorld();
-      frustum.setFromProjectionMatrix(m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-      if (!frustum.intersectsObject(glass)) return;
-      reflect.call(glass, renderer, scene, camera, glass.geometry, glass.material as never, null as never);
+    setActive(on, camera) {
+      glass.visible = on;
+      // The reflection's camera draws every layer the room's camera does (fur, beams: render/layers.ts).
+      if (on) reflection.reflector.getVirtualCamera(camera).layers.mask = camera.layers.mask;
     },
-    setPixels(tall) { glass.getRenderTarget().setSize(widthFor(tall), tall); },
+    setPixels,
   };
 }

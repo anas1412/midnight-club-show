@@ -1,4 +1,5 @@
-import { CanvasTexture, ShaderMaterial, SRGBColorSpace, Vector2, Vector3 } from 'three';
+import { CanvasTexture, Color, MeshBasicNodeMaterial, MirroredRepeatWrapping, SRGBColorSpace } from 'three/webgpu';
+import { cameraPosition, clamp, color, dot, Fn, max, min, mix, normalize, positionWorld, smoothstep, step, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
 
 /** A small repeatable random source, so the night looks the same on every visit and in every browser. */
 function seeded(seed: number): () => number {
@@ -107,46 +108,39 @@ function paintStreet(): CanvasTexture {
   return tex;
 }
 
+/** The sky straight up, as paintSky's gradient starts: no stars, no cloud. */
+const ZENITH = new Color('#050814');
+
 /**
  * The night seen through a window. The pane is flat, but each pixel looks along
  * its own line of sight to a sky far away and a street some metres off, so the
  * view shifts as you walk past, the way a real one does.
  * `width` and `height` are the pane's size; `yaw` is the way the window faces into the room.
  */
-export function nightView(width: number, height: number, yaw: number): ShaderMaterial {
-  return new ShaderMaterial({
-    uniforms: {
-      sky: { value: paintSky() }, street: { value: paintStreet() },
-      size: { value: new Vector2(width, height) },
-      right: { value: new Vector3(Math.cos(yaw), 0, -Math.sin(yaw)) },
-      inward: { value: new Vector3(Math.sin(yaw), 0, Math.cos(yaw)) },
-    },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv; varying vec3 vWorld;
-      void main() {
-        vUv = uv;
-        vec4 world = modelMatrix * vec4(position, 1.0);
-        vWorld = world.xyz;
-        gl_Position = projectionMatrix * viewMatrix * world;
-      }`,
-    fragmentShader: /* glsl */ `
-      uniform sampler2D sky; uniform sampler2D street;
-      uniform vec2 size; uniform vec3 right; uniform vec3 inward;
-      varying vec2 vUv; varying vec3 vWorld;
-      void main() {
-        vec3 ray = normalize(vWorld - cameraPosition);
-        // The ray in the window's own frame: x along the pane, y up, z out into the night.
-        vec3 local = vec3(dot(ray, right), ray.y, max(0.02, -dot(ray, inward)));
-        vec2 pane = (vUv - 0.5) * size;
-        vec2 far = pane + local.xy / local.z * 260.0;
-        vec3 colour = texture2D(sky, clamp(far / vec2(420.0, 210.0) + vec2(0.5, 0.36), 0.0, 1.0)).rgb * 1.25;
-        vec2 near = (pane + local.xy / local.z * 22.0) / vec2(44.0, 22.0) + vec2(0.5, 0.12);
-        vec4 s = texture2D(street, clamp(near, 0.0, 1.0));
-        // Past the painted street's edges there is only dark ground below and sky above.
-        float inside = step(0.0, near.x) * step(near.x, 1.0) * step(near.y, 1.0);
-        colour = mix(colour, s.rgb * 1.2, s.a * inside);
-        colour = mix(colour, vec3(0.004, 0.006, 0.012), step(near.y, 0.0));
-        gl_FragColor = vec4(colour, 1.0);
-      }`,
-  });
+export function nightView(width: number, height: number, yaw: number): MeshBasicNodeMaterial {
+  const skyMap = paintSky(), streetMap = paintStreet();
+  // Looking far along the wall, the sky goes on mirrored rather than smearing its edge pixels sideways.
+  skyMap.wrapS = MirroredRepeatWrapping;
+  const size = vec2(width, height);
+  const right = vec3(Math.cos(yaw), 0, -Math.sin(yaw)), inward = vec3(Math.sin(yaw), 0, Math.cos(yaw));
+  const m = new MeshBasicNodeMaterial();
+  m.outputNode = Fn(() => {
+    const ray = normalize(positionWorld.sub(cameraPosition));
+    // The ray in the window's own frame: x along the pane, y up, z out into the night.
+    const local = vec3(dot(ray, right), ray.y, max(0.02, dot(ray, inward).negate()));
+    const pane = uv().sub(0.5).mul(size);
+    const far = pane.add(local.xy.div(local.z).mul(260)).div(vec2(420, 210)).add(vec2(0.5, 0.36)).toVar();
+    // Above the painting there is only the dark of the sky straight up, faded into, not its top row
+    // of stars smeared upward.
+    const sky = texture(skyMap, vec2(far.x, min(far.y, 1))).rgb.mul(1.25);
+    const colour = mix(sky, color(ZENITH), smoothstep(0.93, 1.0, far.y)).toVar();
+    const near = pane.add(local.xy.div(local.z).mul(22)).div(vec2(44, 22)).add(vec2(0.5, 0.12)).toVar();
+    const s = texture(streetMap, clamp(near, 0, 1));
+    // Past the painted street's edges there is only dark ground below and sky above.
+    const inside = step(0, near.x).mul(step(near.x, 1)).mul(step(near.y, 1));
+    colour.assign(mix(colour, s.rgb.mul(1.2), s.a.mul(inside)));
+    colour.assign(mix(colour, vec3(0.004, 0.006, 0.012), step(near.y, 0)));
+    return vec4(colour, 1);
+  })();
+  return m;
 }

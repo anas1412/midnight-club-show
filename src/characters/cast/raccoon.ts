@@ -1,5 +1,6 @@
 import { DoubleSide, MeshStandardMaterial, RingGeometry, TorusGeometry } from 'three';
 import { add } from '../../render/geometry';
+import { skipOcclusion } from '../../render/layers';
 import type { Materials } from '../../render/materials/library';
 import { brow, oval, seat, type Brow } from './hats';
 import type { Rig } from '../rig';
@@ -81,7 +82,7 @@ function dress(rig: Rig, mats: Materials, fit: Brow): void {
   const visor = new MeshStandardMaterial({ color: 0x1c8a52, roughness: 0.35, transparent: true, opacity: 0.82, side: DoubleSide, emissive: 0x0a3a20 });
   const brim = add(shade, new RingGeometry(1.02, 1.62, 40, 1, Math.PI * 0.14, Math.PI * 0.72), visor, { rx: Math.PI / 2 + 0.16, z: 0.005, cast: false });
   brim.scale.set(fit.rx, fit.rz, 1);
-  brim.userData.noAO = true;
+  skipOcclusion(brim);
   nose(rig, [0, 1.106, 0.262], 0.02, 0x120c0a);
   whiskers(rig, [0.045, 1.095, 0.215], 0.1);
 

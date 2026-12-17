@@ -1,205 +1,155 @@
-import { CustomBlending, HalfFloatType, Mesh, OneFactor, PlaneGeometry, Scene as Stage, ShaderMaterial, ZeroFactor, Vector2, WebGLRenderTarget, type Camera, type Material, type Object3D, type Scene, type WebGLRenderer } from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import type { GpuTimer } from './gpu-timer';
+import { Layers, MeshBasicNodeMaterial, RenderPipeline, type Node, PerspectiveCamera, type PassNode, type Scene, type WebGPURenderer } from 'three/webgpu';
+import { builtinAOContext, clamp, dot, float, floor, Fn, fract, mix, mrt, normalView, output, pass, screenUV, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl';
+import { ao } from 'three/addons/tsl/display/GTAONode.js';
+import type GTAONode from 'three/addons/tsl/display/GTAONode.js';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import type BloomNode from 'three/addons/tsl/display/BloomNode.js';
+import { LAYER } from './layers';
 import type { Quality } from './quality';
-
-const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, aspect: { value: 1 }, amount: { value: 1 }, fade: { value: 1 } },
-  vertexShader: /* glsl */ `
-    varying vec2 vUv;
-    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse; uniform float time, aspect, amount, fade; varying vec2 vUv;
-    float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-    void main() {
-      vec4 src = texture2D(tDiffuse, vUv);
-      vec3 col = src.rgb;
-      vec2 c = vUv - 0.5; float r2 = dot(c, c);
-      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      // Warm the highlights and cool the shadows a touch, like old print stock.
-      col = mix(col, col * vec3(1.06, 1.0, 0.9), smoothstep(0.1, 0.9, l) * 0.6 * amount);
-      col = mix(col, col * vec3(0.94, 0.98, 1.06), (1.0 - smoothstep(0.0, 0.25, l)) * 0.5 * amount);
-      col *= 1.0 - smoothstep(0.18, 0.8, r2) * 0.42 * amount;
-      float g = hash(floor(vUv * vec2(aspect, 1.0) * 720.0) + floor(time * 24.0));
-      col += (g - 0.5) * 0.028 * amount * (0.4 + l);
-      // Where the scene left a window (the television's screen) nothing is drawn, grain included.
-      float solid = clamp(src.a, 0.0, 1.0);
-      gl_FragColor = vec4(col * fade * solid, 1.0 - (1.0 - solid) * fade);
-    }`,
-};
+import { WINDOW } from './window';
 
 /**
- * Ambient occlusion that skips anything flagged `userData.noAO`: light beams,
- * dust and name tags have no solid surface and must not darken what is behind them.
+ * The post-processing chain, as three's WebGPU renderer runs it: a node graph drawn by one
+ * RenderPipeline. A pre-pass draws the room's solid surfaces (depth and normals, half size), the
+ * ambient occlusion is worked out from it, and the scene pass then darkens only its indirect light
+ * by it (builtinAOContext), as occlusion does in the world. Bloom, then the film grade, then tone
+ * mapping and colour space, which the pipeline does last.
  */
-class RoomAO extends GTAOPass {
-  private skipped: Object3D[] = [];
-
-  _overrideVisibility(): void {
-    (GTAOPass.prototype as unknown as { _overrideVisibility(this: GTAOPass): void })._overrideVisibility.call(this);
-    this.scene.traverse((o) => {
-      if (o.userData.noAO && o.visible) { o.visible = false; this.skipped.push(o); }
-    });
-  }
-
-  /** Occlusion is soft, so half resolution is enough and costs a quarter. */
-  override setSize(width: number, height: number): void {
-    super.setSize(Math.ceil(width / 2), Math.ceil(height / 2));
-  }
-
-  _restoreVisibility(): void {
-    for (const o of this.skipped) o.visible = true;
-    this.skipped.length = 0;
-    (GTAOPass.prototype as unknown as { _restoreVisibility(this: GTAOPass): void })._restoreVisibility.call(this);
-  }
-}
-
-/** Draws the scene into its own anti-aliased buffer, then hands the resolved picture to the effects. */
-class SmoothScenePass extends Pass {
-  private target: WebGLRenderTarget;
-  private copy: FullScreenQuad;
-  private material: ShaderMaterial;
-
-  constructor(private scene: Scene, private camera: Camera, width: number, height: number, samples: number) {
-    super();
-    this.target = new WebGLRenderTarget(width, height, { type: HalfFloatType, samples });
-    this.material = new ShaderMaterial({
-      uniforms: { tDiffuse: { value: this.target.texture } },
-      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main() { gl_FragColor = texture2D(tDiffuse, vUv); }',
-      depthTest: false, depthWrite: false,
-    });
-    this.copy = new FullScreenQuad(this.material);
-  }
-
-  override setSize(width: number, height: number): void {
-    this.target.setSize(width, height);
-  }
-
-  override render(renderer: WebGLRenderer, writeBuffer: WebGLRenderTarget): void {
-    renderer.setRenderTarget(this.target);
-    renderer.clear();
-    renderer.render(this.scene, this.camera);
-    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
-    this.copy.render(renderer);
-  }
-
-  override dispose(): void {
-    this.target.dispose();
-    this.material.dispose();
-    this.copy.dispose();
-  }
-}
-
-/** The post-processing chain: scene, ambient occlusion, bloom, film grade, output. */
 export class Post {
-  readonly composer: EffectComposer;
-  private bloom?: UnrealBloomPass;
-  private ao?: RoomAO;
-  private grade: ShaderPass;
+  readonly pipeline: RenderPipeline;
+  private bloom: BloomNode | null = null;
+  private glowStrength = 0.32;
+  private scenePass: PassNode;
+  private prePass: PassNode | null = null;
+  private occlusion: GTAONode | null = null;
+  private normals: MeshBasicNodeMaterial | null = null;
+  private occlusionCamera: PerspectiveCamera | null = null;
+  private readonly time = uniform(0);
+  private readonly aspect = uniform(1);
+  private readonly amount = uniform(1);
+  private readonly fade = uniform(1);
 
-  constructor(renderer: WebGLRenderer, scene: Scene, camera: Camera, quality: Quality, timer?: GpuTimer) {
-    const size = renderer.getDrawingBufferSize(new Vector2());
-    // Only the scene itself is anti-aliased. The effect buffers are plain, so each
-    // effect is one full-screen draw instead of a 4x draw plus a resolve.
-    const target = new WebGLRenderTarget(size.x, size.y, { type: HalfFloatType });
-    this.composer = new EffectComposer(renderer, target);
-    const labels: string[] = [];
-    const add = (pass: Pass, label: string): void => { this.composer.addPass(pass); labels.push(label); };
-    add(quality.msaa ? new SmoothScenePass(scene, camera, size.x, size.y, quality.msaa) : new RenderPass(scene, camera), 'scene');
+  constructor(renderer: WebGPURenderer, scene: Scene, private readonly camera: PerspectiveCamera, quality: Quality) {
+    this.pipeline = new RenderPipeline(renderer);
+    // Only the scene itself is anti-aliased; every effect after it is one plain full-screen draw.
+    const scenePass = pass(scene, camera, { samples: quality.msaa });
+    // A second output: where the scene leaves a window onto the film playing behind the canvas
+    // (the television's tube, render/window.ts). Everything writes 0 there unless it says otherwise;
+    // alpha is left to the materials, which use it for their own ends (fur's strand edges).
+    scenePass.setMRT(mrt({ output, [WINDOW]: float(0) }));
+    this.scenePass = scenePass;
     if (quality.ambientOcclusion) {
-      // Occlusion draws its own half-size depth and normals. Reading the scene pass's full-size depth
-      // instead was measured slower on a GTX 1650 (3.4 ms against 2.2 ms): rebuilding normals from depth costs more than the extra draw.
-      const ao = new RoomAO(scene, camera, size.x, size.y);
-      ao.updateGtaoMaterial({ radius: 0.42, distanceExponent: 1.6, thickness: 1.2, scale: 1.25, samples: 8 });
-      ao.blendIntensity = 1.0;
-      add(ao, 'occlusion');
-      this.ao = ao;
+      // Solid surfaces only: light beams, dust, fur and the sky have no surface and must not darken
+      // what is behind them (render/layers.ts). Half size: occlusion is soft, and costs a quarter.
+      const solid = new Layers();
+      solid.set(LAYER.SOLID);
+      // The pre-pass has a camera of its own, kept on the player's every frame. The occlusion is
+      // first asked for by a material inside the scene pass, so the pre-pass runs nested in that
+      // pass: with the same camera it would share (and empty) the list the pass is drawing from,
+      // and its layer mask would be set on the camera the pass is drawing with.
+      const view = new PerspectiveCamera().copy(camera, false);
+      this.occlusionCamera = view;
+      const prePass = pass(scene, view, { samples: 0 });
+      prePass.setLayers(solid);
+      prePass.transparent = false;
+      prePass.setResolutionScale(0.5);
+      // Every surface is drawn with one material that writes its view-space normal, so the pass
+      // needs one shader (and its skinned and instanced variants), not a second one per material.
+      const normals = new MeshBasicNodeMaterial();
+      normals.fragmentNode = vec4(normalView, 1);
+      prePass.overrideMaterial = normals;
+      this.normals = normals;
+      const occlusion = ao(prePass.getTextureNode('depth'), prePass.getTextureNode(), view);
+      occlusion.radius.value = 0.42;
+      occlusion.distanceExponent.value = 1.6;
+      occlusion.thickness.value = 1.2;
+      occlusion.scale.value = 1.25;
+      occlusion.samples.value = 8;
+      scenePass.contextNode = builtinAOContext(occlusion.getTextureNode().sample(screenUV).r);
+      this.prePass = prePass;
+      this.occlusion = occlusion;
     }
+    const lit = scenePass.getTextureNode('output');
+    const window = scenePass.getTextureNode(WINDOW).r;
+    let colour: Node<'vec4'> = lit;
     if (quality.bloom) {
-      this.bloom = new UnrealBloomPass(new Vector2(size.x, size.y), 0.32, 0.7, 1.0);
+      this.bloom = bloom(lit, this.glowStrength, 0.7, 1.0);
       // Glow is added to the colour only. Left as it comes, it would also fill in the window
       // the television's picture is seen through.
-      const blend = this.bloom.blendMaterial;
-      blend.blending = CustomBlending;
-      blend.blendSrc = OneFactor; blend.blendDst = OneFactor;
-      blend.blendSrcAlpha = ZeroFactor; blend.blendDstAlpha = OneFactor;
-      add(this.bloom, 'bloom');
+      colour = vec4(lit.rgb.add(this.bloom.rgb), 1);
     }
-    this.grade = new ShaderPass(GradeShader);
-    add(this.grade, 'grade');
-    add(new OutputPass(), 'output');
-    // Each pass is timed on the graphics card under a short name, for the test readout.
-    // The scene pass includes the lamps' shadow maps, which are drawn inside it.
-    if (timer) {
-      this.composer.passes.forEach((pass, i) => {
-        const name = labels[i];
-        const render = pass.render.bind(pass);
-        pass.render = (...args: Parameters<Pass['render']>) => timer.time(name, () => render(...args));
-      });
-    }
+    this.pipeline.outputNode = this.grade(colour, window);
   }
 
-  setSize(width: number, height: number, pixelRatio: number): void {
-    this.composer.setPixelRatio(pixelRatio);
-    this.composer.setSize(width, height);
-    this.grade.uniforms.aspect.value = width / height;
+  /** The film grade: warm highlights, cool shadows, a vignette and grain, as old print stock. */
+  private grade(source: Node<'vec4'>, window: Node<'float'>): Node<'vec4'> {
+    const { time, aspect, amount, fade } = this;
+    // A hash of a 2D cell, 0..1: inlined into the graph wherever it is called.
+    const hash = (p: Node<'vec2'>): Node<'float'> => {
+      const q = fract(p.mul(vec2(123.34, 456.21))).toVar();
+      q.addAssign(dot(q, q.add(45.32)));
+      return fract(q.x.mul(q.y));
+    };
+    return Fn(() => {
+      const src = source.toVar();
+      const col = src.rgb.toVar();
+      const c = screenUV.sub(0.5);
+      const r2 = dot(c, c);
+      const l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col.assign(mix(col, col.mul(vec3(1.06, 1.0, 0.9)), smoothstep(0.1, 0.9, l).mul(0.6).mul(amount)));
+      col.assign(mix(col, col.mul(vec3(0.94, 0.98, 1.06)), float(1).sub(smoothstep(0.0, 0.25, l)).mul(0.5).mul(amount)));
+      col.mulAssign(float(1).sub(smoothstep(0.18, 0.8, r2).mul(0.42).mul(amount)));
+      const g = hash(floor(screenUV.mul(vec2(aspect, 1)).mul(720)).add(floor(time.mul(24))));
+      col.addAssign(g.sub(0.5).mul(0.028).mul(amount).mul(l.add(0.4)));
+      // Where the scene left a window (the television's screen) nothing is drawn, grain included.
+      const solid = float(1).sub(clamp(window, 0, 1));
+      return vec4(col.mul(fade).mul(solid), float(1).sub(float(1).sub(solid).mul(fade)));
+    })();
+  }
+
+  /**
+   * Builds the shaders and pipelines of everything in the scene for each pass that draws it, as
+   * those passes will draw it (their buffers, edge smoothing and occlusion), in the background.
+   * One pass at a time: the renderer prepares one compile at a time.
+   */
+  async compileAsync(renderer: WebGPURenderer): Promise<void> {
+    this.followCamera();
+    if (this.prePass) await this.prePass.compileAsync(renderer);
+    await this.scenePass.compileAsync(renderer);
+  }
+
+  /** Puts the occlusion's camera where the player's is, with the same lens. */
+  private followCamera(): void {
+    if (!this.occlusionCamera) return;
+    this.camera.updateMatrixWorld();
+    this.occlusionCamera.copy(this.camera, false);
+  }
+
+  setSize(width: number, height: number): void {
+    this.aspect.value = width / height;
   }
 
   /** Frees every buffer and shader the chain holds. */
   dispose(): void {
-    for (const pass of this.composer.passes) pass.dispose();
-    this.composer.dispose();
-  }
-
-  /**
-   * The chain's own full-screen materials, each on a quad, for building their shaders in the
-   * background: they belong to no scene, so compiling the scene never reaches them. Each pass
-   * draws its quad on its own, with no lights, so the stages have none. The last pass draws to
-   * the screen and the rest into buffers, which want different shaders. `override` is what the
-   * occlusion pass draws the whole scene in, for its normals.
-   */
-  stages(): { toBuffers: Stage; toScreen: Stage; override?: Material } {
-    const seen = new Set<Material>();
-    const find = (value: unknown, depth: number): void => {
-      if (!value || typeof value !== 'object' || depth > 2) return;
-      if ((value as Material).isMaterial) { if ((value as ShaderMaterial).isShaderMaterial) seen.add(value as Material); return; }
-      if (Array.isArray(value)) { for (const v of value) find(v, depth + 1); return; }
-      // Passes keep their materials as fields, and full-screen quads hold theirs on the quad.
-      if (value instanceof FullScreenQuad) { find(value.material, depth + 1); return; }
-    };
-    const toBuffers = new Stage(), toScreen = new Stage();
-    // Like the passes' own quads: positions and texture coordinates only, or the shaders differ.
-    const plane = new PlaneGeometry(2, 2).deleteAttribute('normal');
-    const passes = this.composer.passes;
-    passes.forEach((pass, i) => {
-      seen.clear();
-      for (const value of Object.values(pass)) find(value, 0);
-      for (const material of seen) {
-        const quad = new Mesh(plane, material);
-        quad.frustumCulled = false;
-        (i === passes.length - 1 ? toScreen : toBuffers).add(quad);
-      }
-    });
-    return { toBuffers, toScreen, override: this.ao?.normalMaterial };
+    this.pipeline.dispose();
+    this.scenePass.dispose();
+    this.prePass?.dispose();
+    this.occlusion?.dispose();
+    this.normals?.dispose();
+    this.bloom?.dispose();
   }
 
   /** Glow belongs to the room's lamps, not to a film being watched full-window. */
   setGlow(on: boolean): void {
-    if (this.bloom) this.bloom.enabled = on;
+    if (this.bloom) this.bloom.strength.value = on ? this.glowStrength : 0;
   }
 
   /** `amount` scales grain, vignette and grade: 1 in the room, less while watching the film. */
-  render(dt: number, time: number, amount: number, fade: number): void {
-    this.grade.uniforms.time.value = time;
-    this.grade.uniforms.amount.value = amount;
-    this.grade.uniforms.fade.value = fade;
-    this.composer.render(dt);
+  render(time: number, amount: number, fade: number): void {
+    this.time.value = time;
+    this.amount.value = amount;
+    this.fade.value = fade;
+    this.followCamera();
+    this.pipeline.render();
   }
 }

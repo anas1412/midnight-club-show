@@ -17,6 +17,7 @@ import { Post } from './render/post';
 import { GpuTimer } from './render/gpu-timer';
 import { qualityFor } from './render/quality';
 import { applyEnvironment, createRenderer, gpuName } from './render/renderer';
+import { seeAll } from './render/layers';
 import { SCREEN, showScreen } from './show/screen';
 import { ScreenShare } from './show/share';
 import { CHANNELS } from './show/channels';
@@ -67,8 +68,11 @@ const loaded: Record<string, number> = { street: 0, house: 0, lastShaders: 0, sh
 const mark = (what: string): void => { loaded[what] = Math.round(performance.now() - started); };
 
 const renderer = createRenderer(canvas, quality);
+// WebGPU, or WebGL 2 where the browser has none: chosen and started here, before anything is drawn or compiled.
+await renderer.init();
 const scene = new Scene();
 const camera = new PerspectiveCamera(52, innerWidth / innerHeight, 0.08, 120);
+seeAll(camera);
 applyEnvironment(renderer, scene);
 
 // The workers start on the guests and the room's textures at once, while the street is put up here.
@@ -93,7 +97,7 @@ scene.add(outside.group);
 
 const input = new Input(canvas);
 const gpu = new GpuTimer(renderer);
-let post = new Post(renderer, scene, camera, quality, gpu);
+let post = new Post(renderer, scene, camera, quality);
 
 // What the hall's props and the pause screen do; filled in once the house is ready.
 const menuActions: MenuActions = {
@@ -105,7 +109,7 @@ const resize = (): void => {
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  post.setSize(innerWidth, innerHeight, quality.pixelRatio);
+  post.setSize(innerWidth, innerHeight);
 };
 addEventListener('resize', resize);
 resize();
@@ -188,7 +192,7 @@ const lightTheNight = (dt: number, house: number): void => {
 const streetFrame = (dt: number, time: number): void => {
   lightTheNight(dt, 1);
   streetCamera(dt, time);
-  post.render(dt, time, 1, Math.min(1, time * 0.9));
+  post.render(time, 1, Math.min(1, time * 0.9));
 };
 let step: (dt: number, time: number) => void = streetFrame;
 const engine = new Engine((dt, time) => step(dt, time));
@@ -197,40 +201,19 @@ const resetInfo = (): void => { renderer.info.reset(); requestAnimationFrame(res
 requestAnimationFrame(resetInfo);
 
 /**
- * Builds the shaders for everything in the scene in the background, on the graphics driver's own
- * threads, for each state of the lights there will be (the screen's spill off and on). Surfaces
- * are drawn into the post chain's buffers, which want shaders of their own, so those are the target.
+ * Builds the shaders for everything in the scene in the background, for each state of the lights
+ * there will be (the screen's spill off and on), as the post chain's passes draw it: three's WebGPU
+ * renderer makes their pipelines asynchronously, so the frame never waits on one. The chain's own
+ * full-screen shaders are built when it first draws, behind the loading screen (warmLights).
  */
 const prepareShaders = async (spill?: { visible: boolean }): Promise<void> => {
-  const was = renderer.getRenderTarget();
-  renderer.setRenderTarget(post.composer.readBuffer);
-  const states = spill ? [false, true] : [null];
-  const ready = states.map((on) => {
-    if (spill && on !== null) spill.visible = on;
-    return renderer.compileAsync(scene, camera);
-  });
-  if (spill) spill.visible = false;
-  // The post chain's own shaders, which no scene holds.
-  const { toBuffers, toScreen, override } = post.stages();
-  ready.push(renderer.compileAsync(toBuffers, camera));
-  // The occlusion pass draws every mesh again in one material of its own, which needs a shader
-  // for each kind of mesh (skinned, instanced, plain): copies sharing their geometry stand in.
-  if (override) {
-    const stand = new Scene();
-    scene.traverse((o) => {
-      if (!(o as Mesh).isMesh || o.userData.noAO) return;
-      const copy = (o as Mesh).clone(false);
-      copy.material = override;
-      stand.add(copy);
-    });
-    ready.push(renderer.compileAsync(stand, camera, scene));
-  }
-  renderer.setRenderTarget(null);
-  ready.push(renderer.compileAsync(toScreen, camera));
-  renderer.setRenderTarget(was);
-  // While the driver builds those on its own threads, this one is free: the textures go up to the card now, not on the first frame.
+  // The textures go up to the card first: compiling yields to this thread, but uploading would not.
   uploadTextures();
-  await Promise.all(ready);
+  for (const on of spill ? [false, true] : [null]) {
+    if (spill && on !== null) spill.visible = on;
+    await post.compileAsync(renderer);
+  }
+  if (spill) spill.visible = false;
 };
 /** Sends every texture in the scene to the graphics card that is not there yet. */
 const uploaded = new WeakSet<Texture>();
@@ -1253,12 +1236,12 @@ const frame = (dt: number, time: number): void => {
   gpu.collect();
   if (!wasBare) {
     // The mirror is only worth drawing from inside the room.
-    if (indoors > 0.01 && upstairs < 0.99) gpu.time('mirror', () => hall.mirror.refresh(renderer, scene, camera));
-    post.render(dt, time, 1 - 0.5 * lean, fade);
+    hall.mirror.setActive(indoors > 0.01 && upstairs < 0.99, camera);
+    post.render(time, 1 - 0.5 * lean, fade);
   }
   if (readout) {
     const i = renderer.info;
-    hud.setReadout(`${engine.frameMs.toFixed(1)} ms  ${(1000 / engine.frameMs).toFixed(0)} fps\n${i.render.calls} calls  ${(i.render.triangles / 1000).toFixed(0)}k tris\n${settings.quality}  ${renderer.domElement.width}x${renderer.domElement.height}\n${gpuName(renderer)}\n${gpu.report()}`);
+    hud.setReadout(`${engine.frameMs.toFixed(1)} ms  ${(1000 / engine.frameMs).toFixed(0)} fps\n${i.render.drawCalls} calls  ${(i.render.triangles / 1000).toFixed(0)}k tris\n${settings.quality}  ${renderer.domElement.width}x${renderer.domElement.height}\n${gpuName(renderer)}\n${gpu.report()}`);
   } else hud.setReadout(null);
 };
 
@@ -1279,8 +1262,8 @@ const warmLights = (): void => {
     room.lamps.forEach((l) => l.setLevel(1 - level * 0.985));
     screen.update(0, level);
     room.projector.run(level, 0);
-    hall.mirror.refresh(renderer, scene, camera);
-    post.render(0, 0, 1, 1);
+    hall.mirror.setActive(true, camera);
+    post.render(0, 1, 1);
   }
   screen.update(0, 0);
   room.projector.run(0, 0);
@@ -1300,11 +1283,11 @@ const setQuality = (level: QualityLevel): void => {
   renderer.setPixelRatio(quality.pixelRatio);
   renderer.setSize(innerWidth, innerHeight, false);
   post.dispose();
-  post = new Post(renderer, scene, camera, quality, gpu);
-  post.setSize(innerWidth, innerHeight, quality.pixelRatio);
+  post = new Post(renderer, scene, camera, quality);
+  post.setSize(innerWidth, innerHeight);
   post.setGlow(!wasBare);
   room.lamps.forEach((l) => l.setShadowSize(quality.shadowSize));
-  hall.mirror.setPixels(quality.mirror);
+  hall.mirror.setPixels(quality.mirror, innerHeight * quality.pixelRatio);
   // The new chain draws into different buffers, which want their own shaders: build them now, not when the show starts.
   warmLights();
   hud.setQuality(level, quality.furShells !== builtAt.furShells || quality.bodyCell !== builtAt.bodyCell);
@@ -1355,14 +1338,13 @@ Object.assign(window, {
     /** Climbs from wherever the player stands: test handle for the stairs. */
     climb: (way: 'up' | 'down') => climb(way),
     leave: () => menuActions.leave(),
-    /** Renders `n` frames back to back and returns the average milliseconds each took, GPU included. */
-    bench: (n = 30) => {
-      const gl = renderer.getContext(), px = new Uint8Array(4);
+    /** Renders `n` frames back to back and resolves the average milliseconds each took, GPU included (waits for the card to finish). */
+    bench: async (n = 30) => {
       frame(1 / 60, engine.time);
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      await renderer.waitForGPU();
       const start = performance.now();
       for (let i = 0; i < n; i++) frame(1 / 60, engine.time + i / 60);
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      await renderer.waitForGPU();
       return (performance.now() - start) / n;
     },
     /** Fixes the camera for screenshots; pass null to release it. */

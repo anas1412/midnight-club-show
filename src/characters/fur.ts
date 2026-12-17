@@ -1,71 +1,62 @@
-import { InstancedBufferGeometry, MeshLambertMaterial, SkinnedMesh, type BufferGeometry, type Skeleton } from 'three';
+import { InstancedBufferGeometry, MeshStandardNodeMaterial, SkinnedMesh, type BufferGeometry, type Node, type Skeleton, type UniformNode } from 'three/webgpu';
+import { abs, attribute, Discard, dot, float, floor, Fn, fract, If, instanceIndex, length, max, mix, mod, normalLocal, positionGeometry, positionLocal, smoothstep, uniform, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { skipOcclusion } from '../render/layers';
 
-const VERTEX_HEAD = /* glsl */ `
-attribute float fur;
-uniform float uShells, uStride, uLength;
-varying vec3 vBind;
-varying float vFur, vShell;
-`;
-const VERTEX_BODY = /* glsl */ `
-vBind = position;
-vFur = fur;
-// Every layer of the coat is drawn in one go; which layer this is comes from its place in the batch.
-float shell = uShells > 0.0 ? (float(gl_InstanceID) * uStride + uStride) / uShells : 0.0;
-vShell = shell;
-transformed += normalize(objectNormal) * fur * uLength * shell;
-transformed.y -= fur * uLength * shell * shell * 0.45;
-`;
-const FRAGMENT_HEAD = /* glsl */ `
-uniform float uDensity, uScales;
-varying vec3 vBind;
-varying float vFur, vShell;
-float furHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
-`;
-const FRAGMENT_BODY = /* glsl */ `
-float furAmount = smoothstep(0.0, 0.12, vFur);
-float uShell = vShell;
-if (uShell > 0.0) {
-  if (vFur < 0.02) discard;
-  vec3 q = vBind * uDensity;
-  vec3 id = floor(q);
-  vec3 f = fract(q) - 0.5;
-  float seed = furHash(id);
-  float tall = 0.45 + 0.55 * seed;
-  f.xz += (vec2(furHash(id + 7.0), furHash(id + 13.0)) - 0.5) * 0.4;
-  float radius = 0.62 * (1.0 - uShell / tall);
-  float edge = radius - length(f);
-  if (edge < 0.0) discard;
-  diffuseColor.a = smoothstep(0.0, 0.08, edge);
-  diffuseColor.rgb *= mix(0.6, 1.1, uShell) * (0.93 + 0.14 * seed);
-} else {
-  diffuseColor.rgb *= mix(1.0, 0.42, furAmount);
-  if (uScales > 0.0) {
-    // Bare hide: a grid of scales, each a slightly different shade, dark in the creases.
-    // Each row is shifted half a scale, like roof tiles, and the corners are rounded.
-    vec3 q = vBind * uScales;
-    float row = mod(floor(q.y), 2.0) * 0.5;
-    q.xz += row;
-    vec3 f = abs(fract(q) - 0.5);
-    float crease = smoothstep(0.3, 0.52, length(max(f - 0.12, 0.0)) + 0.12);
-    diffuseColor.rgb *= mix(1.0, 0.7, crease) * (0.9 + 0.2 * furHash(floor(q)));
-  }
-}
-`;
+/** A hash of a 3D cell, 0..1. */
+const furHash = (cell: Node<'vec3'>): Node<'float'> => {
+  const p = fract(cell.mul(vec3(0.1031, 0.103, 0.0973)));
+  const q = p.add(dot(p, p.yxz.add(33.33)));
+  return fract(q.x.add(q.y).mul(q.z));
+};
 
-function furMaterial(shells: number, stride: { value: number }, length: number, density: number, scales = 0): MeshLambertMaterial {
-  // Fur is drawn many times over, so it uses the cheapest lit shading.
-  const m = new MeshLambertMaterial({ vertexColors: true });
+/**
+ * The coat's shading, as a node material. `shells` is how many fur layers the mesh draws (0: the
+ * skin itself), `stride` 1 or 2 (every layer, or every other one), `furLength` the fur's length,
+ * `density` strands a metre, `scales` scales a metre on bare hide (0: none).
+ */
+function furMaterial(shells: number, stride: UniformNode<'float'>, furLength: number, density: number, scales = 0): MeshStandardNodeMaterial {
+  // Fully rough and not metal: a matt coat, lit by the same light as everything else in the house,
+  // the room's soft environment light included (three's WebGPU Lambert material leaves that out,
+  // and the coat came out black).
+  const m = new MeshStandardNodeMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
   m.alphaToCoverage = shells > 0;
-  m.onBeforeCompile = (s) => {
-    s.uniforms.uShells = { value: shells };
-    s.uniforms.uStride = stride;
-    s.uniforms.uLength = { value: length };
-    s.uniforms.uDensity = { value: density };
-    s.uniforms.uScales = { value: scales };
-    s.vertexShader = VERTEX_HEAD + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERTEX_BODY);
-    s.fragmentShader = FRAGMENT_HEAD + s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + FRAGMENT_BODY);
-  };
-  m.customProgramCacheKey = () => `fur:${shells > 0 ? 'shell' : 'skin'}`;
+  const fur = attribute<'float'>('fur', 'float');
+  // Where the strand grows, measured on the body as it was built, not as it is posed.
+  const bind = positionGeometry;
+  if (shells > 0) {
+    // Every layer of the coat is drawn in one go; which layer this is comes from its place in the batch.
+    const shell = float(instanceIndex).mul(stride).add(stride).div(shells);
+    const reach = fur.mul(furLength).mul(shell);
+    m.positionNode = positionLocal.add(normalLocal.normalize().mul(reach)).sub(vec3(0, reach.mul(shell).mul(0.45), 0));
+    const layer = varying(shell);
+    // The vertex colour is multiplied in after this (vertexColors): here the strands' shape and shade.
+    m.colorNode = Fn(() => {
+      If(fur.lessThan(0.02), () => { Discard(); });
+      const q = bind.mul(density);
+      const id = floor(q);
+      const seed = furHash(id);
+      const tall = seed.mul(0.55).add(0.45);
+      const lean = vec2(furHash(id.add(7)), furHash(id.add(13))).sub(0.5).mul(0.4);
+      const f = fract(q).sub(0.5).add(vec3(lean.x, 0, lean.y));
+      const radius = float(0.62).mul(float(1).sub(layer.div(tall)));
+      const edge = radius.sub(length(f));
+      If(edge.lessThan(0), () => { Discard(); });
+      return vec4(vec3(mix(0.6, 1.1, layer).mul(seed.mul(0.14).add(0.93))), smoothstep(0, 0.08, edge));
+    })();
+  } else {
+    let shade: Node<'float'> = mix(1, 0.42, smoothstep(0, 0.12, fur));
+    if (scales > 0) {
+      // Bare hide: a grid of scales, each a slightly different shade, dark in the creases.
+      // Each row is shifted half a scale, like roof tiles, and the corners are rounded.
+      const cut = bind.mul(scales);
+      const row = mod(floor(cut.y), 2).mul(0.5);
+      const q = cut.add(vec3(row, 0, row));
+      const f = abs(fract(q).sub(0.5));
+      const crease = smoothstep(0.3, 0.52, length(max(f.sub(0.12), 0)).add(0.12));
+      shade = shade.mul(mix(1, 0.7, crease)).mul(furHash(floor(q)).mul(0.2).add(0.9));
+    }
+    m.colorNode = vec4(vec3(shade), 1);
+  }
   return m;
 }
 
@@ -82,12 +73,12 @@ export interface Coat {
  * are copies of one mesh drawn together, so a coat costs one draw, not one for each layer.
  */
 export function furMeshes(skin: BufferGeometry, fur: BufferGeometry, skeleton: Skeleton, shells: number, length: number, scales = 0): Coat {
-  const none = { value: 1 };
+  const none = uniform(1);
   const base = new SkinnedMesh(skin, furMaterial(0, none, length, 0, scales));
   base.castShadow = true;
   base.receiveShadow = true;
   const meshes = [base];
-  const stride = { value: 1 };
+  const stride = uniform(1);
   let layers: InstancedBufferGeometry | null = null;
   if (shells > 0) {
     layers = new InstancedBufferGeometry();
@@ -96,7 +87,7 @@ export function furMeshes(skin: BufferGeometry, fur: BufferGeometry, skeleton: S
     layers.instanceCount = shells;
     const mesh = new SkinnedMesh(layers, furMaterial(shells, stride, length, 190));
     mesh.receiveShadow = true;
-    mesh.userData.noAO = true;
+    skipOcclusion(mesh);
     meshes.push(mesh);
   }
   for (const mesh of meshes) { mesh.bind(skeleton); mesh.frustumCulled = false; }

@@ -1,5 +1,7 @@
-import { CanvasTexture, CylinderGeometry, Group, MeshBasicMaterial, Mesh, NearestFilter, NoBlending, ShaderMaterial, ShapeGeometry, Shape, SRGBColorSpace, Vector3 } from 'three';
+import { CanvasTexture, CylinderGeometry, Group, MeshBasicMaterial, MeshBasicNodeMaterial, Mesh, NearestFilter, NoBlending, ShapeGeometry, Shape, SRGBColorSpace, Vector3 } from 'three/webgpu';
+import { abs, clamp, float, Fn, length, max, mix, sin, smoothstep, step, uniform, uv as screenUv, vec2, vec3, vec4 } from 'three/tsl';
 import { add, rbox, turned } from '../../render/geometry';
+import { opensWindow } from '../../render/window';
 import type { Materials } from '../../render/materials/library';
 import { PALETTE, type Prop } from '../prop';
 
@@ -48,32 +50,28 @@ export function tv(mats: Materials): TvProp {
   // picture should be, and the player behind the canvas shows through. Anything nearer the
   // camera still covers it. What the pane does draw is the tube itself: scan lines, dark
   // corners, and the way an old set opens from a bright line and shuts down to a dot.
-  const paneMat = new ShaderMaterial({
-    uniforms: { power: { value: 0 }, time: { value: 0 } },
-    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: /* glsl */ `
-      uniform float power, time; varying vec2 vUv;
-      void main() {
-        vec2 c = vUv - 0.5;
-        // Switching on: a line spreads across the tube, then opens up and down.
-        float wide = clamp(power / 0.3, 0.0, 1.0);
-        float tall = clamp((power - 0.25) / 0.75, 0.0, 1.0);
-        tall = tall * tall * (3.0 - 2.0 * tall);
-        vec2 half_ = vec2(0.5 * wide, max(0.006, 0.5 * tall));
-        float inside = step(abs(c.x), half_.x) * step(abs(c.y), half_.y) * step(0.001, power);
-        // How much of the picture behind is covered: 1 hides it.
-        float lines = 0.16 * (0.5 + 0.5 * sin(vUv.y * 3.14159 * 2.0 * 110.0));
-        float roll = 0.05 * (0.5 + 0.5 * sin(vUv.y * 5.0 - time * 1.3));
-        float corner = 0.55 * smoothstep(0.34, 0.74, length(c * vec2(1.0, 1.12)));
-        float cover = clamp(lines + roll + corner, 0.0, 1.0);
-        // The phosphor burns white while the picture is squeezed thin.
-        float flash = inside * (1.0 - tall) * (1.0 - tall);
-        cover = mix(1.0, cover, inside);
-        cover = max(cover, flash);
-        gl_FragColor = vec4(vec3(1.0, 0.97, 0.9) * flash * 1.5, cover);
-      }`,
-    blending: NoBlending,
-  });
+  const power = uniform(0), time = uniform(0);
+  const paneMat = new MeshBasicNodeMaterial({ blending: NoBlending });
+  // How much of the picture behind is covered (1 hides it), and the tube's own glow.
+  const phosphor = Fn(() => {
+    const c = screenUv().sub(0.5);
+    // Switching on: a line spreads across the tube, then opens up and down.
+    const wide = clamp(power.div(0.3), 0, 1);
+    const tall = smoothstep(0, 1, clamp(power.sub(0.25).div(0.75), 0, 1));
+    const half = vec2(wide.mul(0.5), max(0.006, tall.mul(0.5)));
+    const inside = step(abs(c.x), half.x).mul(step(abs(c.y), half.y)).mul(step(0.001, power));
+    // How much of the picture behind is covered: 1 hides it.
+    const lines = sin(screenUv().y.mul(Math.PI * 2 * 110)).mul(0.5).add(0.5).mul(0.16);
+    const roll = sin(screenUv().y.mul(5).sub(time.mul(1.3))).mul(0.5).add(0.5).mul(0.05);
+    const corner = smoothstep(0.34, 0.74, length(c.mul(vec2(1, 1.12)))).mul(0.55);
+    // The phosphor burns white while the picture is squeezed thin.
+    const flash = inside.mul(float(1).sub(tall).pow(2));
+    const cover = max(mix(1, clamp(lines.add(roll).add(corner), 0, 1), inside), flash);
+    return vec4(vec3(1, 0.97, 0.9).mul(flash).mul(1.5), cover);
+  })().toVar('phosphor');
+  paneMat.outputNode = vec4(phosphor.rgb, 1);
+  // Where the tube does not cover it, the film behind the canvas shows through.
+  paneMat.mrtNode = opensWindow(float(1).sub(phosphor.a));
   const pane = new Mesh(glass, paneMat);
   pane.position.set(-0.2, 0.64, 0.2505);
   // Kept out of the merge of still meshes.
@@ -102,7 +100,7 @@ export function tv(mats: Materials): TvProp {
       // A click round to the next stop, an eighth of a turn.
       knobs[which].rotation.y += (which === 0 ? -1 : 1) * Math.PI / 4;
     },
-    setPower(power: number, time: number) { paneMat.uniforms.power.value = power; paneMat.uniforms.time.value = time; },
+    setPower(on: number, now: number) { power.value = on; time.value = now; },
     corners: () => [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => pane.localToWorld(new Vector3(x * SW / 2, y * SH / 2, 0))),
     programme(level: number, time: number, pulse: number) {
       ctx.fillStyle = '#10131c'; ctx.fillRect(0, 0, 64, 48);

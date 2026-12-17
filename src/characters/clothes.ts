@@ -1,4 +1,5 @@
-import { BackSide, Color, DoubleSide, FrontSide, MeshPhysicalMaterial, MeshStandardMaterial, SkinnedMesh, Vector3, type BufferGeometry, type Skeleton } from 'three';
+import { BackSide, Color, DoubleSide, FrontSide, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, SkinnedMesh, Vector3, type BufferGeometry, type Node, type Skeleton } from 'three/webgpu';
+import { abs, atan, attribute, color, Continue, cross, dFdx, dFdy, dot, exp, faceDirection, float, Fn, fract, If, length, Loop, materialColor, max, mix, normalGeometry, normalize, normalView, positionGeometry, positionView, sign, sin, smoothstep, uniformArray, vec3 } from 'three/tsl';
 import type { Rig } from './rig';
 import type { GarmentSpec } from './spec';
 
@@ -22,91 +23,80 @@ export function bends(rig: Rig): Bend[] {
 }
 
 /**
- * The relief of tailored cloth, in metres: creases that gather round each bend,
- * the long soft folds of cloth that hangs, the groove of a seam and the ridge of a hem.
+ * The relief of tailored cloth, in metres: creases that gather round each bend, and the long soft
+ * folds of cloth that hangs. Measured where the garment was cut (`p`, the unposed position), so the
+ * creases stay put on the cloth as the guest moves.
  */
-const RELIEF = /* glsl */ `
-uniform vec3 uBendAt[BENDS];
-uniform vec3 uBendAxis[BENDS];
-uniform float uFlex[BENDS];
-// Worked out once for each pixel and used for both the shading and the relief.
-float clothFold;
-float folds(vec3 p) {
-  float h = 0.0;
-  for (int i = 0; i < BENDS; i++) {
-    vec3 v = p - uBendAt[i], a = uBendAxis[i];
-    float s = dot(v, a);
-    vec3 side = v - a * s;
-    float r = length(side);
-    // Most of a garment is nowhere near a given joint: there the crease below is under a ten-thousandth of its depth.
-    // Leaving early skips its angle and waves, which are most of the cost of cloth.
-    if (abs(s) > 0.1 || r > 0.15) continue;
-    // Folds run round the limb, wander as they go, and die away from the joint.
-    float turn = atan(dot(side, cross(a, vec3(0.0, 0.0, 1.0))), side.z);
-    float near = exp(-s * s / 0.0011) * (1.0 - smoothstep(0.07, 0.15, r));
-    // Deepest on the inside of the bend, where the cloth is squeezed; almost nothing on the outside.
-    float inner = 0.35 + 0.65 * (0.5 + 0.5 * sin(turn + float(i) * 2.4));
-    // A straight limb leaves the cloth almost smooth; the creases deepen as the joint bends.
-    h += (0.25 + 1.15 * uFlex[i]) * near * inner * sin(s * 190.0 + 2.6 * sin(turn * 2.0 + float(i) * 1.7));
-  }
-  // Cloth that hangs falls in long shallow folds.
-  h += 0.35 * sin(p.x * 70.0 + 3.0 * sin(p.y * 9.0) + p.z * 40.0) * sin(p.y * 13.0 + p.z * 21.0);
-  return h * 0.0022;
+function folds(p: Node<'vec3'>, creases: Bend[], flex: { value: number[] }): Node<'float'> {
+  const bendAt = uniformArray<'vec3'>(creases.map((c) => c.at), 'vec3');
+  const bendAxis = uniformArray<'vec3'>(creases.map((c) => c.axis), 'vec3');
+  // The same array the guest writes each frame (Character): read again on every draw.
+  const flexed = uniformArray<'float'>(flex.value, 'float');
+  return Fn(() => {
+    const h = float(0).toVar();
+    Loop(creases.length, ({ i }) => {
+      const v = p.sub(bendAt.element(i)).toVar();
+      const a = bendAxis.element(i).toVar();
+      const s = dot(v, a).toVar();
+      const side = v.sub(a.mul(s)).toVar();
+      const r = length(side).toVar();
+      // Most of a garment is nowhere near a given joint: there the crease below is under a ten-thousandth of its depth.
+      // Leaving early skips its angle and waves, which are most of the cost of cloth.
+      If(abs(s).greaterThan(0.1).or(r.greaterThan(0.15)), () => { Continue(); });
+      const n = float(i);
+      // Folds run round the limb, wander as they go, and die away from the joint.
+      const turn = atan(dot(side, cross(a, vec3(0, 0, 1))), side.z);
+      const near = exp(s.mul(s).negate().div(0.0011)).mul(float(1).sub(smoothstep(0.07, 0.15, r)));
+      // Deepest on the inside of the bend, where the cloth is squeezed; almost nothing on the outside.
+      const inner = sin(turn.add(n.mul(2.4))).mul(0.5).add(0.5).mul(0.65).add(0.35);
+      // A straight limb leaves the cloth almost smooth; the creases deepen as the joint bends.
+      const depth = flexed.element(i).mul(1.15).add(0.25);
+      h.addAssign(depth.mul(near).mul(inner).mul(sin(s.mul(190).add(sin(turn.mul(2).add(n.mul(1.7))).mul(2.6)))));
+    });
+    // Cloth that hangs falls in long shallow folds.
+    h.addAssign(sin(p.x.mul(70).add(sin(p.y.mul(9)).mul(3)).add(p.z.mul(40))).mul(sin(p.y.mul(13).add(p.z.mul(21)))).mul(0.35));
+    return h.mul(0.0022);
+  }).once()().toVar('clothFold');
 }
-float relief() {
-  float seam = 1.0 - smoothstep(0.0, 0.004, abs(vSew.x));
-  float hem = (1.0 - smoothstep(0.014, 0.02, vSew.y)) * 0.0012 - (1.0 - smoothstep(0.0, 0.003, abs(vSew.y - 0.016))) * 0.001;
-  return clothFold - seam * 0.0016 + hem;
-}
-`;
 
 /** Tailored cloth: a soft sheen, a fine weave, and optional pinstripes that follow each limb. */
-function clothMaterial(spec: GarmentSpec, creases: Bend[], flex: { value: number[] }): MeshPhysicalMaterial {
-  const color = new Color(spec.color);
+function clothMaterial(spec: GarmentSpec, creases: Bend[], flex: { value: number[] }): MeshPhysicalNodeMaterial {
+  const tint = new Color(spec.color);
   // Only the outside is drawn here; the inside is the lining, below. The shadow still comes from both faces.
-  const m = new MeshPhysicalMaterial({ side: FrontSide, shadowSide: DoubleSide, color, roughness: 0.92, sheen: 0.7, sheenRoughness: 0.6, sheenColor: color.clone().lerp(new Color(0xffffff), 0.35) });
-  const stripe = new Color(spec.stripe ?? spec.color);
-  m.onBeforeCompile = (s) => {
-    s.uniforms.uStripe = { value: stripe };
-    s.uniforms.uStripes = { value: spec.stripe === undefined ? 0 : 1 };
-    s.uniforms.uBendAt = { value: creases.map((c) => c.at) };
-    s.uniforms.uBendAxis = { value: creases.map((c) => c.axis) };
-    s.uniforms.uFlex = flex;
-    s.vertexShader = 'attribute vec3 limb;\nattribute vec2 sew;\nvarying vec3 vBind, vLimb, vBindNormal;\nvarying vec2 vSew;\n' +
-      s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position; vLimb = limb; vBindNormal = normal; vSew = sew;');
-    s.fragmentShader = `uniform vec3 uStripe;\nuniform float uStripes;\nvarying vec3 vBind, vLimb, vBindNormal;\nvarying vec2 vSew;\n${RELIEF.replaceAll('BENDS', String(creases.length))}` +
-      s.fragmentShader.replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
-      {
-        // Bump the surface by the cloth's relief, measured where the garment was cut, not where it is posed.
-        float h = relief();
-        vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
-        vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
-        float det = dot(sx, r1) * faceDirection;
-        vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
-        normal = normalize(abs(det) * normal - grad);
-      }`).replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
-      {
-        vec3 ax = normalize(vLimb);
-        vec3 u = normalize(cross(ax, vec3(0.0, 0.0, 1.0)));
-        vec3 w = cross(ax, u);
-        vec3 n = normalize(vBindNormal);
-        float su = dot(vBind, u), sw = dot(vBind, w);
-        float pick = smoothstep(0.35, 0.65, abs(dot(n, w)));
-        float coord = mix(sw, su, pick) / 0.026;
-        float line = 1.0 - smoothstep(0.0, 0.09, abs(fract(coord) - 0.5));
-        diffuseColor.rgb = mix(diffuseColor.rgb, uStripe, line * 0.75 * uStripes);
-        float weave = sin(vBind.x * 1400.0) * sin(vBind.y * 1400.0) * sin(vBind.z * 1400.0);
-        diffuseColor.rgb *= 0.96 + 0.06 * weave;
-        // Seams and the stitched line of a hem sit a shade darker, as a shadow in the fold.
-        float seam = 1.0 - smoothstep(0.0015, 0.004, abs(vSew.x));
-        float hem = 1.0 - smoothstep(0.0015, 0.0035, abs(vSew.y - 0.016));
-        diffuseColor.rgb *= 1.0 - 0.3 * max(seam, hem);
-        // Creases catch less light in their valleys.
-        clothFold = folds(vBind);
-        diffuseColor.rgb *= 0.9 + 0.1 * smoothstep(-0.002, 0.002, clothFold);
-      }`);
-  };
-  m.customProgramCacheKey = () => 'cloth';
+  const m = new MeshPhysicalNodeMaterial({ side: FrontSide, shadowSide: DoubleSide, color: tint, roughness: 0.92, sheen: 0.7, sheenRoughness: 0.6, sheenColor: tint.clone().lerp(new Color(0xffffff), 0.35) });
+  // Where the cloth was cut: its unposed position and normal, the limb it wraps, and its seams and hems.
+  const bind = positionGeometry, bindNormal = normalGeometry;
+  const limb = attribute<'vec3'>('limb', 'vec3'), sew = attribute<'vec2'>('sew', 'vec2');
+  const fold = folds(bind, creases, flex);
+
+  // The colour: pinstripes round the limb, the weave, seams and hems a shade darker, creases dimmer.
+  const ax = normalize(limb);
+  const u = normalize(cross(ax, vec3(0, 0, 1)));
+  const w = cross(ax, u);
+  const pick = smoothstep(0.35, 0.65, abs(dot(normalize(bindNormal), w)));
+  const coord = mix(dot(bind, w), dot(bind, u), pick).div(0.026);
+  const line = float(1).sub(smoothstep(0, 0.09, abs(fract(coord).sub(0.5))));
+  const striped = spec.stripe === undefined ? materialColor : mix(materialColor, color(new Color(spec.stripe)), line.mul(0.75));
+  const weave = sin(bind.x.mul(1400)).mul(sin(bind.y.mul(1400))).mul(sin(bind.z.mul(1400)));
+  const seamLine = float(1).sub(smoothstep(0.0015, 0.004, abs(sew.x)));
+  const hemLine = float(1).sub(smoothstep(0.0015, 0.0035, abs(sew.y.sub(0.016))));
+  m.colorNode = striped
+    .mul(weave.mul(0.06).add(0.96))
+    .mul(float(1).sub(max(seamLine, hemLine).mul(0.3)))
+    .mul(smoothstep(-0.002, 0.002, fold).mul(0.1).add(0.9));
+
+  // The surface, bumped by the relief: the folds, the groove of a seam and the ridge of a hem.
+  m.normalNode = Fn(() => {
+    const seam = float(1).sub(smoothstep(0, 0.004, abs(sew.x)));
+    const hem = float(1).sub(smoothstep(0.014, 0.02, sew.y)).mul(0.0012).sub(float(1).sub(smoothstep(0, 0.003, abs(sew.y.sub(0.016)))).mul(0.001));
+    const h = fold.sub(seam.mul(0.0016)).add(hem);
+    const sx = dFdx(positionView), sy = dFdy(positionView);
+    const n = normalView;
+    const r1 = cross(sy, n), r2 = cross(n, sx);
+    const det = dot(sx, r1).mul(faceDirection);
+    const grad = sign(det).mul(dFdx(h).mul(r1).add(dFdy(h).mul(r2)));
+    return normalize(abs(det).mul(n).sub(grad));
+  })();
   return m;
 }
 
@@ -115,8 +105,8 @@ function clothMaterial(spec: GarmentSpec, creases: Bend[], flex: { value: number
  * so it is cheap to shade, and it is drawn after everything else: by then the outside of the cloth
  * hides nearly all of it, and the hidden part is skipped before it is shaded.
  */
-function liningMaterial(spec: GarmentSpec): MeshStandardMaterial {
-  return new MeshStandardMaterial({ side: BackSide, color: new Color(spec.color).multiplyScalar(0.55), roughness: 0.95 });
+function liningMaterial(spec: GarmentSpec): MeshStandardNodeMaterial {
+  return new MeshStandardNodeMaterial({ side: BackSide, color: new Color(spec.color).multiplyScalar(0.55), roughness: 0.95 });
 }
 
 /** A garment, as its outside and its lining, both moving with `skeleton`. */
