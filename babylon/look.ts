@@ -23,9 +23,10 @@ export interface Look {
 
 /**
  * The camera's exposure: how bright the scene's light is shown. The house is lit in candela by
- * period bulbs, a dim interior; this is where it reads as lamplit and warm, the dark corners dark.
+ * period bulbs, a dim interior. At 2 the rooms read as lamplit but too dark to see into (walls about
+ * 0.02 linear); at 4, one stop up, the room and its pictures can be seen and the lamps still lead.
  */
-export const EXPOSURE = 2;
+export const EXPOSURE = 4;
 
 /** `quality` is the game's own setting (src/render/quality.ts): MSAA, ambient occlusion and bloom follow it. */
 export function applyLook(scene: Scene, cameras: Camera[], quality: Pick<Quality, 'msaa' | 'ambientOcclusion' | 'bloom'>): Look {

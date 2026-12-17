@@ -104,7 +104,10 @@ export function buildHall(k: Kit, lights: HouseLights, mirrorPixels: number): Ha
   bulb.intensity = 0;
   lights.clusters.hall.addLight(bulb);
   // A pair of sconces on the back wall, facing the door: the hall's wall light, as the cinema's.
-  const sconces = fittings(k, lights, 'hall', group, ({ sconce }) => {
+  // Pictures on the left wall either side of the mirror, and one on the back wall, each under its picture lamp.
+  const hangs: [number, number, number, number][] = [[x0, 1.75, 0.2, Math.PI / 2], [x0, 1.7, 3.0, Math.PI / 2], [2.45, 1.75, z0, 0]];
+  const sconces = fittings(k, lights, 'hall', group, ({ sconce, picture }) => {
+    for (const [x, y, z, yaw] of hangs) picture(x, y, z, yaw);
     sconce(-1.2, z0, 0);
     sconce(1.6, z0, 0);
   });
@@ -121,8 +124,6 @@ export function buildHall(k: Kit, lights: HouseLights, mirrorPixels: number): Ha
     },
   };
 
-  // Pictures on the left wall either side of the mirror, and one on the back wall.
-  const hangs: [number, number, number, number][] = [[x0, 1.75, 0.2, Math.PI / 2], [x0, 1.7, 3.0, Math.PI / 2], [2.45, 1.75, z0, 0]];
   hangs.forEach(([x, y, z, yaw], i) => {
     const p = portrait(k, 7 + i, i === 1);
     p.parent = group;

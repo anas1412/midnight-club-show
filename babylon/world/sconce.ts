@@ -38,6 +38,11 @@ export interface Fittings {
  * 36 cd. Its shade lets it out only through its open ends, each at the full candela (shade.ts).
  */
 const BULB = 36;
+/**
+ * A picture lamp's light at full, candela: a small tube behind a brass hood, its reflector throwing it
+ * down onto the canvas. Chosen, not measured: enough that a still reads at twice the wall round it.
+ */
+const PICTURE = 12;
 /** How far each bulb's light reaches before the clustered system leaves it out, metres. */
 const REACH = 6;
 /** The chandelier's candle bulbs. */
@@ -60,7 +65,7 @@ function bulbLight<L extends Light>(lights: HouseLights, room: RoomName, parent:
  * A room's light fittings, all on one switch (setLevel). `place` hangs them: it is given the sconce and
  * chandelier makers, each fitting built at a place in `parent`, its bulbs in `room`'s light.
  */
-export function fittings(k: Kit, lights: HouseLights, room: RoomName, parent: TransformNode, place: (make: { sconce(x: number, z: number, yaw: number, y?: number): void; chandelier(x: number, z: number, ceiling: number): void }) => void): Fittings {
+export function fittings(k: Kit, lights: HouseLights, room: RoomName, parent: TransformNode, place: (make: { sconce(x: number, z: number, yaw: number, y?: number): void; chandelier(x: number, z: number, ceiling: number): void; picture(x: number, y: number, z: number, yaw: number): void }) => void): Fittings {
   const { s, mats, scene } = k;
   const brass = mats.brass;
   // Pleated silk shades lit from inside: warm cloth, never white (as the floor lamps' shades).
@@ -119,7 +124,22 @@ export function fittings(k: Kit, lights: HouseLights, room: RoomName, parent: Tr
     }
     all.push({ object: c, lights: bulbs });
   };
-  place({ sconce, chandelier });
+  // --- Picture lamps: a brass hood on an arm above a framed still (fixtures.ts portrait(), 0.58 m
+  // high in a 0.055 m moulding), lighting it from above as a gallery's would, so each still reads
+  // on the lamplit wall. Placed at the picture's middle, facing out from its wall.
+  const picture = (x: number, y: number, z: number, yaw: number): void => {
+    const g = s.group(parent, { x, y, z, ry: yaw }, 'pictureLamp');
+    s.add(g, s.turned([[0, 0], [0.03, 0], [0.032, 0.008], [0, 0.012]], 16), brass, { y: 0.42, rx: Math.PI / 2, cast: false });
+    s.add(g, s.cylinder(0.007, 0.007, 0.16, 8), brass, { y: 0.44, z: 0.075, rx: Math.PI / 2 - 0.25, cast: false });
+    s.add(g, s.cylinder(0.032, 0.032, 0.36, 18), brass, { y: 0.46, z: 0.15, rz: Math.PI / 2, cast: false });
+    s.add(g, s.box(0.34, 0.006, 0.026), flame, { y: 0.428, z: 0.15, cast: false });
+    // From under the hood toward the canvas's middle, wide enough for the whole frame.
+    const at = new Vector3(0, 0.43, 0.15);
+    const light = bulbLight(lights, room, g, new SpotLight('pictureLamp', at, new Vector3(0, 0.012, 0).subtract(at).normalize(), 1.5, 2, scene));
+    strength.set(light, PICTURE);
+    all.push({ object: g, lights: [light] });
+  };
+  place({ sconce, chandelier, picture });
 
   let level = Number.NaN;
   return {

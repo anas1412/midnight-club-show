@@ -6,7 +6,7 @@ import { data, euler } from '../render/geometry';
 import { pbr } from '../render/materials';
 import { mergeStatic } from '../render/merge';
 import { nightCanvases } from '../render/canvases';
-import { portraitPicture } from '../render/pictures';
+import { filmStill } from '../render/stills';
 import { nightViewMaterial } from '../render/shaders';
 import { PALETTE, type Kit } from './kit';
 
@@ -131,7 +131,7 @@ export function nightWindow(k: Kit, yaw: number): TransformNode {
   return g;
 }
 
-/** A framed oval portrait, its picture drawn on the GPU (render/pictures.ts). `seed` picks the sitter. */
+/** A framed still from one of the club's films (render/stills.ts). `seed` picks the film. */
 export function portrait(k: Kit, seed: number, gilt: boolean): TransformNode {
   const { s, mats, scene } = k;
   const g = s.group(null, {}, 'portrait');
@@ -141,7 +141,9 @@ export function portrait(k: Kit, seed: number, gilt: boolean): TransformNode {
     s.add(g, s.rbox(t, H + t * 2, 0.04, 0.012), mould, { x: side * (W / 2 + t / 2), z: 0.02 });
     s.add(g, s.rbox(W, t, 0.04, 0.012), mould, { y: side * (H / 2 + t / 2), z: 0.02 });
   }
-  const paint = pbr(scene, `portrait${seed}`, { map: portraitPicture(scene, seed), roughness: 0.7 });
+  // A still from one of the club's films, its title on a brass plate in the mount (render/stills.ts).
+  // Varnished oil: a soft sheen, not a matt print.
+  const paint = pbr(scene, `portrait${seed}`, { map: filmStill(scene, seed), roughness: 0.45 });
   s.add(g, s.plane(W, H), paint, { z: 0.012, cast: false });
   return g;
 }
