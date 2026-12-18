@@ -69,9 +69,10 @@ export function tv(mats: Materials): TvProp {
     const cover = max(mix(1, clamp(lines.add(roll).add(corner), 0, 1), inside), flash);
     return vec4(vec3(1, 0.97, 0.9).mul(flash).mul(1.5), cover);
   })().toVar('phosphor');
-  paneMat.outputNode = vec4(phosphor.rgb, 1);
+  const picture = vec4(phosphor.rgb, 1);
+  paneMat.outputNode = picture;
   // Where the tube does not cover it, the film behind the canvas shows through.
-  paneMat.mrtNode = opensWindow(float(1).sub(phosphor.a));
+  paneMat.mrtNode = opensWindow(picture, float(1).sub(phosphor.a));
   const pane = new Mesh(glass, paneMat);
   pane.position.set(-0.2, 0.64, 0.2505);
   // Kept out of the merge of still meshes.

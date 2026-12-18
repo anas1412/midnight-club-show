@@ -1,4 +1,4 @@
-import { CanvasTexture, CircleGeometry, CylinderGeometry, Group, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, TorusGeometry, type Mesh } from 'three';
+import { CircleGeometry, CylinderGeometry, Group, ImageBitmapLoader, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Texture, TorusGeometry, type Mesh } from 'three';
 import { add, drape, rbox, turned } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
 import { mergeStatic } from '../../render/merge';
@@ -101,41 +101,75 @@ export function nightWindow(mats: Materials, yaw: number): Group {
   for (const y of [-H / 4, H / 4]) add(g, rbox(W, 0.03, 0.035, 0.006), frame, { y, z: 0.04 });
   add(g, rbox(W + 0.34, 0.05, 0.2, 0.012), frame, { y: -H / 2 - 0.11, z: 0.09 });
 
+  // The sill stands out to SILL_FRONT; the rod holds the curtains clear in front of it, as a rod's
+  // brackets do, so the cloth falls past the sill's ends instead of through them.
+  const SILL_FRONT = 0.09 + 0.2 / 2, FOLDS = 0.05, HANG = SILL_FRONT + FOLDS / 2 + 0.03;
   const cloth = mats.velvet(PALETTE.green);
-  add(g, new CylinderGeometry(0.016, 0.016, W + 0.9, 10), mats.brass, { y: H / 2 + 0.24, z: 0.13, rz: Math.PI / 2 });
+  add(g, new CylinderGeometry(0.016, 0.016, W + 0.9, 10), mats.brass, { y: H / 2 + 0.24, z: HANG, rz: Math.PI / 2 });
   for (const s of [-1, 1]) {
-    add(g, drape(0.5, H + 0.75, 5, 0.05), cloth, { x: s * (W / 2 + 0.14), y: H / 2 + 0.23, z: 0.13 });
-    add(g, turned([[0, 0], [0.03, 0.01], [0.036, 0.04], [0.02, 0.07], [0, 0.075]], 12), mats.brass, { x: s * (W / 2 + 0.47), y: H / 2 + 0.24, z: 0.13, rz: s * -Math.PI / 2 });
+    add(g, rbox(0.02, 0.02, HANG, 0.004), mats.brass, { x: s * (W / 2 + 0.4), y: H / 2 + 0.24, z: HANG / 2 });
+    add(g, drape(0.5, H + 0.75, 5, FOLDS), cloth, { x: s * (W / 2 + 0.14), y: H / 2 + 0.23, z: HANG });
+    add(g, turned([[0, 0], [0.03, 0.01], [0.036, 0.04], [0.02, 0.07], [0, 0.075]], 12), mats.brass, { x: s * (W / 2 + 0.47), y: H / 2 + 0.24, z: HANG, rz: s * -Math.PI / 2 });
   }
   return g;
 }
 
-/** A framed oval portrait painted in sepia. `seed` picks the sitter. */
-export function portrait(mats: Materials, seed: number, gilt: boolean): Group {
+/**
+ * The paintings on the house's walls: famous old masters, every one public domain (each checked on
+ * Wikimedia Commons, 2026-12-17, licence "Public domain"), so the walls hold pictures a guest knows.
+ * Each is a JPEG in public/paintings/, 1280 px on its long side (sharp from a step away). `aspect`
+ * is the image's width over its height: the frame takes the painting's own shape, about 0.3 m² of
+ * canvas whatever its shape.
+ */
+export const PAINTINGS = {
+  starrynight: { aspect: 1.2636 }, nightwatch: { aspect: 1.2296 }, wave: { aspect: 1.4866 },
+  pearl: { aspect: 0.8445 }, scream: { aspect: 0.8055 }, kiss: { aspect: 0.9961 },
+  monalisa: { aspect: 0.6711 }, venus: { aspect: 1.592 }, gothic: { aspect: 0.8289 },
+} as const;
+export type Painting = keyof typeof PAINTINGS;
+/** Every painting's picture, loaded before the rooms are built (loadPaintings). */
+export type PaintingImages = Record<Painting, Texture>;
+/** The canvas's area, m², and the moulding's width, m. */
+const CANVAS = 0.3, MOULD = 0.055;
+
+/**
+ * Fetches and decodes every painting, the decoding off this thread (ImageBitmapLoader), flipped
+ * there as three's textures expect, so both backends show it the right way up.
+ */
+export async function loadPaintings(base: string): Promise<PaintingImages> {
+  const loader = new ImageBitmapLoader().setOptions({ imageOrientation: 'flipY' });
+  const names = Object.keys(PAINTINGS) as Painting[];
+  const images = await Promise.all(names.map((name) => loader.loadAsync(`${base}paintings/${name}.jpg`)));
+  const out = {} as PaintingImages;
+  names.forEach((name, i) => {
+    const tex = new Texture(images[i]);
+    tex.flipY = false;
+    tex.colorSpace = SRGBColorSpace;
+    // Seen at a slant along the walls: filtered across the slant, not smeared.
+    tex.anisotropy = 8;
+    tex.needsUpdate = true;
+    out[name] = tex;
+  });
+  return out;
+}
+
+/** A painting's canvas size, metres. */
+function canvasSize(which: Painting): { w: number; h: number } {
+  const a = PAINTINGS[which].aspect;
+  return { w: Math.sqrt(CANVAS * a), h: Math.sqrt(CANVAS / a) };
+}
+
+/** A framed painting, its face at +Z, its middle at the origin. */
+export function painting(mats: Materials, images: PaintingImages, which: Painting, gilt: boolean): Group {
   const g = new Group();
-  const W = 0.46, H = 0.58, t = 0.055;
+  const { w: W, h: H } = canvasSize(which), t = MOULD;
   const mould = gilt ? mats.brass : mats.wood(PALETTE.walnut, 0.9);
   for (const s of [-1, 1]) {
     add(g, rbox(t, H + t * 2, 0.04, 0.012), mould, { x: s * (W / 2 + t / 2), z: 0.02 });
     add(g, rbox(W, t, 0.04, 0.012), mould, { y: s * (H / 2 + t / 2), z: 0.02 });
   }
-  const c = document.createElement('canvas');
-  c.width = 184; c.height = 232;
-  const x = c.getContext('2d')!;
-  x.fillStyle = '#cbb991'; x.fillRect(0, 0, c.width, c.height);
-  const bg = x.createRadialGradient(92, 112, 20, 92, 116, 130);
-  bg.addColorStop(0, '#8b7355'); bg.addColorStop(1, '#3a2c20');
-  x.fillStyle = bg; x.beginPath(); x.ellipse(92, 116, 74, 98, 0, 0, Math.PI * 2); x.fill();
-  const ears: [number, number, number][] = [[22, 26, 0], [14, 46, 0], [18, 34, 0.5], [20, 22, 0], [16, 30, 0.45], [13, 14, 0]];
-  const [ew, eh, tilt] = ears[seed % ears.length];
-  x.fillStyle = '#1f1711';
-  for (const s of [-1, 1]) { x.save(); x.translate(92 + s * 30, 84); x.rotate(s * tilt); x.beginPath(); x.ellipse(0, -eh / 2, ew / 2, eh / 2 + 6, 0, 0, Math.PI * 2); x.fill(); x.restore(); }
-  x.beginPath(); x.ellipse(92, 116, 40, 38, 0, 0, Math.PI * 2); x.fill();
-  x.beginPath(); x.ellipse(92, 214, 62, 62, 0, 0, Math.PI * 2); x.fill();
-  x.fillStyle = 'rgba(230,214,170,.5)';
-  for (const s of [-1, 1]) { x.beginPath(); x.arc(92 + s * 14, 110, 3.2, 0, Math.PI * 2); x.fill(); }
-  const tex = new CanvasTexture(c); tex.colorSpace = SRGBColorSpace;
-  add(g, new PlaneGeometry(W, H), new MeshStandardMaterial({ map: tex, roughness: 0.7 }), { z: 0.012, cast: false });
+  // Varnished oil: a soft sheen, not a matt print.
+  add(g, new PlaneGeometry(W, H), new MeshStandardMaterial({ map: images[which], roughness: 0.45 }), { z: 0.012, cast: false });
   return g;
 }
 

@@ -49,9 +49,9 @@ describe('bindings', () => {
   });
   it('rebinding takes the key from its old action', () => {
     const b = new Bindings();
-    b.rebind('interact', 'KeyH');
-    expect(b.actionFor('KeyH')).toBe('interact');
-    expect(b.codesFor('show')).not.toContain('KeyH');
-    expect(b.primary('interact')).toBe('KeyH');
+    b.rebind('interact', 'KeyT');
+    expect(b.actionFor('KeyT')).toBe('interact');
+    expect(b.codesFor('share')).not.toContain('KeyT');
+    expect(b.primary('interact')).toBe('KeyT');
   });
 });

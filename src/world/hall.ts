@@ -7,7 +7,7 @@ import { shower } from '../render/shown';
 import { boxAt, overlaps, type Bounds, type Box } from './colliders';
 import { DOORWAY, HALL, MIRROR, STAIRS, UP, WELL } from './layout';
 import { PALETTE, type Prop } from './prop';
-import { portrait } from './props/fixtures';
+import { painting, type Painting, type PaintingImages } from './props/fixtures';
 import { RUNNER } from '../render/textures/rug';
 import { pierGlass, type MirrorProp } from './props/mirror';
 import { phoneTable } from './props/phone';
@@ -49,7 +49,7 @@ export interface Hall {
  * a lantern hanging from the ceiling. The dressing mirror is on its left wall, the telephone in
  * the far corner, and the stairs go up the right wall and back along the front, to the cinema.
  */
-export function buildHall(mats: Materials, quality: Quality, lantern: PointLight): Hall {
+export function buildHall(mats: Materials, quality: Quality, lantern: PointLight, paintings: PaintingImages): Hall {
   const group = new Group();
   const { x0, x1, z0, z1, height: H } = HALL;
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, width = x1 - x0, depth = z1 - z0;
@@ -98,10 +98,10 @@ export function buildHall(mats: Materials, quality: Quality, lantern: PointLight
   group.add(hang);
   lantern.position.set(hang.position.x, H - 0.7, hang.position.z);
 
-  // Pictures on the left wall either side of the mirror, and one on the back wall.
-  const hangs: [number, number, number, number][] = [[x0, 1.75, 0.2, Math.PI / 2], [x0, 1.7, 3.0, Math.PI / 2], [2.45, 1.75, z0, 0]];
-  hangs.forEach(([x, y, z, yaw], i) => {
-    const p = portrait(mats, 7 + i, i === 1);
+  // Paintings on the left wall either side of the mirror, and one on the back wall.
+  const hangs: [Painting, number, number, number, number][] = [['monalisa', x0, 1.75, 0.2, Math.PI / 2], ['venus', x0, 1.7, 3.0, Math.PI / 2], ['gothic', 2.45, 1.75, z0, 0]];
+  hangs.forEach(([which, x, y, z, yaw], i) => {
+    const p = painting(mats, paintings, which, i === 1);
     p.position.set(x, y, z); p.rotation.y = yaw;
     group.add(p);
   });

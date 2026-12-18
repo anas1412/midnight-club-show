@@ -33,7 +33,7 @@ export class Hud {
   private hints: HTMLElement;
   private sitItem: HTMLElement;
   private showItem: HTMLElement;
-  private shareItem: HTMLElement;
+  private showLabel: HTMLElement;
   private toast: HTMLElement;
   private toastTimer = 0;
   private prompt: HTMLElement;
@@ -98,7 +98,11 @@ export class Hud {
     const title = el('div', 'paused-title', head);
     title.append(icon('pause'));
     el('span', '', title).textContent = 'Paused';
-    el('small', '', head).textContent = 'Click anywhere to carry on';
+    // The keyboard alone carries on, as it steps in and out: the mouse is never needed for that.
+    const carry = el('small', 'paused-carry', head);
+    carry.append('Press ');
+    this.keycap('interact', carry);
+    carry.append(' or click anywhere to carry on');
     const actionsRow = el('div', 'paused-actions', this.paused);
     // In a shared room, the way to bring in a latecomer without leaving.
     this.inviteButton = el('button', 'menu-button paused-invite', actionsRow);
@@ -159,9 +163,10 @@ export class Hud {
     this.micLabel = this.item('mic', 'Mic off', 'mic');
     this.micItem = this.micLabel.parentElement!;
     this.group('The show');
-    this.showItem = this.item('reel', 'Show', 'show').parentElement!;
-    this.showItem.classList.add('host-only');
-    this.shareItem = this.item('share', 'Share screen', 'share').parentElement!;
+    // One key for the show: it starts with a screen to share (or the house reel, if none is
+    // picked), and the same key ends it.
+    this.showLabel = this.item('reel', 'Start the show', 'share');
+    this.showItem = this.showLabel.parentElement!;
     this.lockLabel = this.item('lock', 'Anyone shares', 'lock');
     this.lockItem = this.lockLabel.parentElement!;
     this.group('Window');
@@ -232,10 +237,11 @@ export class Hud {
     this.root.classList.toggle('taught', taught);
   }
 
-  /** Lights the show's key while the show is running, and the share key while this player is sharing. */
-  setShow(running: boolean, sharing: boolean): void {
+  /** Lights the show's key while the show is running, and says what the key does now. */
+  setShow(running: boolean): void {
     this.showItem.classList.toggle('lit', running);
-    this.shareItem.classList.toggle('lit', sharing);
+    const label = running ? 'Stop the show' : 'Start the show';
+    if (this.showLabel.textContent !== label) this.showLabel.textContent = label;
   }
 
   /** Redraws every key label for a keyboard layout. */

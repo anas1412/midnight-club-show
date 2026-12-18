@@ -40,7 +40,7 @@ import { boxAt, PANELLING, type Box } from './world/colliders';
 import { buildHall, HALL_BOUNDS, PROPS } from './world/hall';
 import { DOOR, HALL, LAYOUT, MIRROR, PORCH, STAIR_PATH, STAIRS, UP } from './world/layout';
 import { houseLights } from './world/lights';
-import { frontDoor } from './world/props/fixtures';
+import { frontDoor, loadPaintings } from './world/props/fixtures';
 import { LAMP_INTENSITY } from './world/props/lamp';
 import type { MirrorProp } from './world/props/mirror';
 import { buildRoom, ROOM } from './world/room';
@@ -81,6 +81,8 @@ applyEnvironment(renderer, scene);
 // The workers start on the guests and the room's textures at once, while the street is put up here.
 const builder = new Builder();
 const roomTextures = (['planks', 'damask', 'pile', 'woven', 'rug', 'runner'] as const).map((name) => builder.texture(name).then((b) => ({ name, b })));
+// The paintings on the walls come over the network meanwhile, decoded off this thread.
+const paintingImages = loadPaintings(import.meta.env.BASE_URL);
 // `?guests=6` limits how many are built, to measure a full house of six.
 const guestCount = Math.max(1, Math.min(CAST.length, Number(params.get('guests')) || CAST.length));
 const meshed = CAST.slice(0, guestCount).map((_, i) => builder.guest(i, quality.bodyCell));
@@ -281,12 +283,13 @@ for (const { name, b } of await Promise.all(roomTextures)) mats.provide(name, b)
 mark('textures');
 progress(0.2, 'Sweeping the hall');
 await nextFrame();
-const hall = buildHall(mats, quality, lights.hall);
+const paintings = await paintingImages;
+const hall = buildHall(mats, quality, lights.hall, paintings);
 scene.add(hall.group);
 mark('hall');
 progress(0.25, 'Dusting the cinema');
 await nextFrame();
-const room = buildRoom(mats, quality, lights);
+const room = buildRoom(mats, quality, lights, paintings);
 room.show(false);
 scene.add(room.group);
 await nextFrame();
@@ -676,8 +679,10 @@ const finishWalk = (): void => {
   if (w.way === 'in') {
     player.standAt(player.x, player.z, w.yaw);
     view.yaw = w.yaw + Math.PI; view.pitch = 0.22;
+    // Into play straight away. The mouse is taken for looking about if the browser allowed it at
+    // the key or click that opened the door; if not, the keys play and the mouse looks by dragging,
+    // and the first click in the game takes it. Nobody is stopped at a pause screen for it.
     state.go('room');
-    if (!input.locked) state.go('paused');
   } else if (w.way === 'up' || w.way === 'down') {
     goLevel(w.way === 'up' ? roomLevel : hallLevel);
     player.standAt(player.x, player.z, w.yaw);
@@ -1120,25 +1125,50 @@ input.onAction((action) => {
     else if (atTv()) startTuning();
     else player.interact();
   }
-  else if (action === 'show') {
-    // In a shared room the show is the host's to start and stop, and it starts and stops for everyone.
-    if (session.online && !session.isHost) hud.say('Only the host starts and stops the show');
-    else { showOn = !showOn; session.setShow(showOn); }
-  }
-  else if (action === 'share') {
-    if (share.own && share.active) share.stop();
-    else if (!session.mayShare) hud.say('Only the host can share the screen in this room');
-    else void share.start();
-  } else if (action === 'lock') session.setLock(!session.locked);
+  else if (action === 'share') toggleShow(); else if (action === 'lock') session.setLock(!session.locked);
   else if (action === 'mic') { if (session.online) void voice.toggleMic().then((on) => { hud.setMic(on); if (!on && !voice.micOn) hud.say(voice.armed ? 'Microphone is off' : 'Join a room to use the microphone'); }); }
   else if (action === 'chat') { if (session.online) chat.open(); }
   else if (action === 'music') { settings.music = !settings.music; saveSettings(settings); }
   else if (action === 'view') leanIn = !leanIn;
 });
+/**
+ * The show's one key. Running: sharing your screen, it stops the share and the show with it;
+ * otherwise it stops the show. Not running: it asks for a screen to share, which starts the show;
+ * if none is picked, the house reel plays. In a shared room starting and stopping the show is the
+ * host's; anyone may share unless the host has locked sharing.
+ */
+const toggleShow = (): void => {
+  if (share.own && share.active) { share.stop(); return; }
+  const mayRun = !session.online || session.isHost;
+  if (showOn) {
+    if (!mayRun) { hud.say('Only the host stops the show'); return; }
+    showOn = false;
+    session.setShow(false);
+    return;
+  }
+  // Only a guest, never the host, can be kept from sharing: the host has locked it.
+  if (!session.mayShare) { hud.say('The host has locked sharing in this room'); return; }
+  void share.start().then((shared) => {
+    if (shared || showOn) return;
+    if (!mayRun) { hud.say('Nothing picked to share'); return; }
+    hud.say('Nothing picked to share: the house reel plays');
+    showOn = true;
+    session.setShow(true);
+  });
+};
+
 addEventListener('keydown', (e) => {
   if (e.code === 'F3') { readout = !readout; e.preventDefault(); }
-  // On the street the walking keys are off; the door opens to E, Enter or Space.
-  else if (state.current === 'title' && (e.code === 'Enter' || e.code === 'Space' || input.bindings.actionFor(e.code) === 'interact')) { stepInside(); e.preventDefault(); }
+  // On the street the walking keys are off; the door opens to E, Enter or Space. On the pause
+  // screen the same keys carry on, as a click does.
+  else if (e.repeat) return;
+  else if ((state.current === 'title' || state.current === 'paused') && (e.code === 'Enter' || e.code === 'Space' || input.bindings.actionFor(e.code) === 'interact')) {
+    // Not while typing in a box on the pause screen, nor on one of its buttons, which the key presses.
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLButtonElement || e.target instanceof HTMLSelectElement) return;
+    if (state.current === 'title') stepInside();
+    else { carryOn(); share.resume(); voice.resume(); }
+    e.preventDefault();
+  }
 });
 
 const leanFromQ = new Quaternion(), leanToQ = new Quaternion();
@@ -1276,7 +1306,7 @@ const frame = (dt: number, time: number): void => {
   const idle = state.current === 'room' && !leanIn && !dressing && !tuning && !using;
   const seat = idle ? player.seatInReach() : null;
   hud.setSeated(player.seat !== null);
-  hud.setShow(showOn, share.own && share.active);
+  hud.setShow(showOn);
   hud.setWatching(lean > 0.5);
   const propHere = idle ? atProp() : null;
   if (street && !walk && step === frame) hud.setPrompt('Step inside', seatAt.set(0.33, 1.05, FRONT + 0.05), camera);

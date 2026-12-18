@@ -1,4 +1,4 @@
-import { CylinderGeometry, ExtrudeGeometry, Group, Mesh, MeshBasicNodeMaterial, Shape, ShapeGeometry, TorusGeometry, type Camera, type Object3D, type WebGPURenderer } from 'three/webgpu';
+import { CylinderGeometry, ExtrudeGeometry, Group, Mesh, MeshBasicNodeMaterial, Shape, ShapeGeometry, TorusGeometry, type Camera, type Object3D, type RenderTarget, type WebGPURenderer } from 'three/webgpu';
 import { color, context, reflector } from 'three/tsl';
 import { skipOcclusion } from '../../render/layers';
 import { add, rbox, turned } from '../../render/geometry';
@@ -91,8 +91,19 @@ export function pierGlass(mats: Materials, pixels: number): MirrorProp {
   // compile (below) uses too, so the shaders built in the background are the ones it draws with.
   const plain = context();
   const base = reflection.reflector;
+  /**
+   * The reflection's picture for the room's camera. Its colour texture is named as a pass's is,
+   * 'output': a material that lists its own outputs (render/window.ts) has them matched to the
+   * target's textures by name (three's MRTNode), and would otherwise find nothing to write to.
+   */
+  const pictureFor = (camera: Camera): RenderTarget => {
+    const target = base.getRenderTarget(base.getVirtualCamera(camera));
+    target.texture.name = 'output';
+    return target;
+  };
   const drawReflection = base.updateBefore.bind(base);
   base.updateBefore = (frame) => {
+    pictureFor(frame.camera as Camera);
     const renderer = frame.renderer as WebGPURenderer;
     const was = renderer.contextNode;
     renderer.contextNode = plain;
@@ -135,7 +146,7 @@ export function pierGlass(mats: Materials, pixels: number): MirrorProp {
       // extra outputs, and the glass itself left out.
       const view = reflection.reflector.getVirtualCamera(camera);
       view.layers.mask = camera.layers.mask;
-      const target = reflection.reflector.getRenderTarget(view);
+      const target = pictureFor(camera);
       const target0 = renderer.getRenderTarget(), mrt0 = renderer.getMRT(), context0 = renderer.contextNode, shown = glass.visible;
       glass.visible = false;
       renderer.setMRT(null);

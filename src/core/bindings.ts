@@ -1,7 +1,7 @@
 /** Game actions and the physical keys bound to them. */
 export type Action =
   | 'forward' | 'back' | 'left' | 'right' | 'run'
-  | 'interact' | 'show' | 'share' | 'lock' | 'chat' | 'mic' | 'view' | 'fullscreen' | 'pause' | 'music';
+  | 'interact' | 'share' | 'lock' | 'chat' | 'mic' | 'view' | 'fullscreen' | 'pause' | 'music';
 
 export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   forward: ['KeyW', 'ArrowUp'],
@@ -10,7 +10,6 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   right: ['KeyD', 'ArrowRight'],
   run: ['ShiftLeft', 'ShiftRight'],
   interact: ['KeyE'],
-  show: ['KeyH'],
   share: ['KeyT'],
   lock: ['KeyO'],
   chat: ['Enter'],

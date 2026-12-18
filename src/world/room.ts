@@ -12,7 +12,7 @@ import { PALETTE, type Prop } from './prop';
 import { bookshelf } from './props/bookshelf';
 import { armchair, wingback } from './props/chairs';
 import type { HouseLights } from './lights';
-import { nightWindow, portrait, projector, type ProjectorProp } from './props/fixtures';
+import { nightWindow, painting, projector, type Painting, type PaintingImages, type ProjectorProp } from './props/fixtures';
 import { futon } from './props/futon';
 import { gramophone, type GramophoneProp } from './props/gramophone';
 import { lamp, type LampProp } from './props/lamp';
@@ -98,7 +98,7 @@ function place(prop: Prop, x: number, z: number, yaw: number, room: Room): void 
  * The cinema on the first floor, built at floor level and raised to `UP` as a whole. Its lamps are
  * built round the house's lights, made before it. The stairs from the hall come up through its floor.
  */
-export function buildRoom(mats: Materials, _quality: Quality, lights: HouseLights): Room {
+export function buildRoom(mats: Materials, _quality: Quality, lights: HouseLights, paintings: PaintingImages): Room {
   const group = new Group();
   group.position.y = UP;
   const { halfWidth: W, halfDepth: D, height: H } = ROOM;
@@ -141,9 +141,11 @@ export function buildRoom(mats: Materials, _quality: Quality, lights: HouseLight
   proj.object.position.set(0, 2.42, D); proj.object.rotation.y = Math.PI;
   group.add(win, proj.object);
 
-  const hang: [number, number, number, number][] = [[-W, 1.7, 1.55, Math.PI / 2], [-W, 2.0, 2.3, Math.PI / 2], [-W, 1.65, 3.05, Math.PI / 2], [W, 1.75, 0.55, -Math.PI / 2], [W, 2.02, 3.0, -Math.PI / 2], [2.6, 1.85, D, Math.PI]];
-  hang.forEach(([x, y, z, yaw], i) => {
-    const p = portrait(mats, i, i % 2 === 1);
+  // The paintings: three upright ones close together on the window wall, the two wide ones on
+  // the opposite wall, the wave by the projector.
+  const hang: [Painting, number, number, number, number][] = [['pearl', -W, 1.7, 1.55, Math.PI / 2], ['scream', -W, 1.95, 2.3, Math.PI / 2], ['kiss', -W, 1.65, 3.05, Math.PI / 2], ['starrynight', W, 1.75, 0.55, -Math.PI / 2], ['nightwatch', W, 1.9, 3.0, -Math.PI / 2], ['wave', 2.6, 1.85, D, Math.PI]];
+  hang.forEach(([which, x, y, z, yaw], i) => {
+    const p = painting(mats, paintings, which, i % 2 === 1);
     p.position.set(x, y, z); p.rotation.y = yaw;
     group.add(p);
   });
