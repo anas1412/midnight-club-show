@@ -71,8 +71,8 @@ const progress = (done: number, what: string): void => {
 const loaded: Record<string, number> = { street: 0, house: 0, lastShaders: 0, shown: 0 };
 const mark = (what: string): void => { loaded[what] = Math.round(performance.now() - started); };
 
-const renderer = createRenderer(canvas, quality, params.get('gl') === '1');
-// WebGPU, or WebGL 2 where the browser has none: chosen and started here, before anything is drawn or compiled.
+const renderer = createRenderer(canvas, quality, params.get('gpu') === '1');
+// WebGL 2, or WebGPU with ?gpu=1: chosen and started here, before anything is drawn or compiled.
 await renderer.init();
 const scene = new Scene();
 const camera = new PerspectiveCamera(52, innerWidth / innerHeight, 0.08, 120);
