@@ -42,6 +42,7 @@ import { buildHall, HALL_BOUNDS, PROPS } from './world/hall';
 import { DOOR, HALL, LAYOUT, MIRROR, PORCH, STAIR_PATH, STAIRS, UP } from './world/layout';
 import { houseLights } from './world/lights';
 import { frontDoor, loadPaintings } from './world/props/fixtures';
+import { loadCarpets } from './world/props/carpets';
 import { LAMP_INTENSITY } from './world/props/lamp';
 import type { MirrorProp } from './world/props/mirror';
 import { buildRoom, ROOM } from './world/room';
@@ -81,9 +82,10 @@ applyEnvironment(renderer, scene);
 
 // The workers start on the guests and the room's textures at once, while the street is put up here.
 const builder = new Builder();
-const roomTextures = (['planks', 'damask', 'pile', 'woven', 'rug', 'runner'] as const).map((name) => builder.texture(name).then((b) => ({ name, b })));
+const roomTextures = (['planks', 'damask', 'pile', 'woven'] as const).map((name) => builder.texture(name).then((b) => ({ name, b })));
 // The paintings on the walls come over the network meanwhile, decoded off this thread.
 const paintingImages = loadPaintings(import.meta.env.BASE_URL);
+const carpetImages = loadCarpets(import.meta.env.BASE_URL);
 // `?guests=6` limits how many are built, to measure a full house of six.
 const guestCount = Math.max(1, Math.min(CAST.length, Number(params.get('guests')) || CAST.length));
 const meshed = CAST.slice(0, guestCount).map((_, i) => builder.guest(i, quality.bodyCell));
@@ -284,13 +286,13 @@ for (const { name, b } of await Promise.all(roomTextures)) mats.provide(name, b)
 mark('textures');
 progress(0.2, 'Sweeping the hall');
 await nextFrame();
-const paintings = await paintingImages;
-const hall = buildHall(mats, quality, lights.hall, paintings);
+const [paintings, carpets] = await Promise.all([paintingImages, carpetImages]);
+const hall = buildHall(mats, quality, lights.hall, paintings, carpets);
 scene.add(hall.group);
 mark('hall');
 progress(0.25, 'Dusting the cinema');
 await nextFrame();
-const room = buildRoom(mats, quality, lights, paintings);
+const room = buildRoom(mats, quality, lights, paintings, carpets);
 room.show(false);
 scene.add(room.group);
 await nextFrame();

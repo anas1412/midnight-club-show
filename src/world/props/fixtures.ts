@@ -1,4 +1,5 @@
-import { CircleGeometry, CylinderGeometry, Group, ImageBitmapLoader, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Texture, TorusGeometry, type Mesh } from 'three';
+import { CircleGeometry, CylinderGeometry, Group, MeshStandardMaterial, PlaneGeometry, TorusGeometry, type Mesh, type Texture } from 'three';
+import { loadPhotos } from '../../render/photos';
 import { add, drape, rbox, turned } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
 import { mergeStatic } from '../../render/merge';
@@ -132,25 +133,9 @@ export type PaintingImages = Record<Painting, Texture>;
 /** The canvas's area, m², and the moulding's width, m. */
 const CANVAS = 0.3, MOULD = 0.055;
 
-/**
- * Fetches and decodes every painting, the decoding off this thread (ImageBitmapLoader), flipped
- * there as three's textures expect, so both backends show it the right way up.
- */
-export async function loadPaintings(base: string): Promise<PaintingImages> {
-  const loader = new ImageBitmapLoader().setOptions({ imageOrientation: 'flipY' });
-  const names = Object.keys(PAINTINGS) as Painting[];
-  const images = await Promise.all(names.map((name) => loader.loadAsync(`${base}paintings/${name}.jpg`)));
-  const out = {} as PaintingImages;
-  names.forEach((name, i) => {
-    const tex = new Texture(images[i]);
-    tex.flipY = false;
-    tex.colorSpace = SRGBColorSpace;
-    // Seen at a slant along the walls: filtered across the slant, not smeared.
-    tex.anisotropy = 8;
-    tex.needsUpdate = true;
-    out[name] = tex;
-  });
-  return out;
+/** Every painting's picture, loaded before the rooms are built. */
+export function loadPaintings(base: string): Promise<PaintingImages> {
+  return loadPhotos(base, Object.fromEntries((Object.keys(PAINTINGS) as Painting[]).map((name) => [name, `paintings/${name}.jpg`])) as Record<Painting, string>);
 }
 
 /** A painting's canvas size, metres. */

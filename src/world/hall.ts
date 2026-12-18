@@ -10,7 +10,7 @@ import { PALETTE, type Prop } from './prop';
 import { framed, painting, type Painting, type PaintingImages } from './props/fixtures';
 import { fittings, type Fittings } from './props/fittings';
 import { float } from 'three/tsl';
-import { RUNNER } from '../render/textures/rug';
+import { carpet, type CarpetImages } from './props/carpets';
 import { pierGlass, type MirrorProp } from './props/mirror';
 import { phoneTable } from './props/phone';
 import { banister, wall } from './room';
@@ -53,7 +53,7 @@ export interface Hall {
  * a lantern hanging from the ceiling. The dressing mirror is on its left wall, the telephone in
  * the far corner, and the stairs go up the right wall and back along the front, to the cinema.
  */
-export function buildHall(mats: Materials, quality: Quality, lantern: PointLight, paintings: PaintingImages): Hall {
+export function buildHall(mats: Materials, quality: Quality, lantern: PointLight, paintings: PaintingImages, carpets: CarpetImages): Hall {
   const group = new Group();
   const { x0, x1, z0, z1, height: H } = HALL;
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, width = x1 - x0, depth = z1 - z0;
@@ -70,8 +70,8 @@ export function buildHall(mats: Materials, quality: Quality, lantern: PointLight
     w.rotation.y = yaw;
     group.add(w);
   }
-  // A runner from the door down the hall.
-  add(group, new BoxGeometry(RUNNER.w, 0.016, RUNNER.l), mats.runner, { x: 0.2, y: 0.008, z: 1.85, cast: false });
+  // A runner from the door down the hall: the Harshang carpet (props/carpets.ts).
+  carpet(group, carpets, 'runner', 1.3, { x: 0.2, z: 1.85 });
 
   const boxes: Box[] = [];
   stairs(mats, group, boxes);

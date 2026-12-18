@@ -14,6 +14,7 @@ import { armchair, wingback } from './props/chairs';
 import type { HouseLights } from './lights';
 import { framed, nightWindow, painting, projector, type Painting, type PaintingImages, type ProjectorProp } from './props/fixtures';
 import { fittings, type Fittings } from './props/fittings';
+import { carpet, type CarpetImages } from './props/carpets';
 import { dimmer } from '../render/lightmap';
 import { futon } from './props/futon';
 import { gramophone, type GramophoneProp } from './props/gramophone';
@@ -102,7 +103,7 @@ function place(prop: Prop, x: number, z: number, yaw: number, room: Room): void 
  * The cinema on the first floor, built at floor level and raised to `UP` as a whole. Its lamps are
  * built round the house's lights, made before it. The stairs from the hall come up through its floor.
  */
-export function buildRoom(mats: Materials, _quality: Quality, lights: HouseLights, paintings: PaintingImages): Room {
+export function buildRoom(mats: Materials, _quality: Quality, lights: HouseLights, paintings: PaintingImages, carpets: CarpetImages): Room {
   const group = new Group();
   group.position.y = UP;
   const { halfWidth: W, halfDepth: D, height: H } = ROOM;
@@ -122,7 +123,8 @@ export function buildRoom(mats: Materials, _quality: Quality, lights: HouseLight
     w.rotation.y = yaw;
     group.add(w);
   }
-  add(group, new BoxGeometry(5.3, 0.018, 3.98), mats.rug, { x: 0, y: 0.009, z: 0.25, cast: false });
+  // The Vase Carpet, along the room in front of the seats (props/carpets.ts).
+  carpet(group, carpets, 'rug', 3.7, { x: 0, z: 0.25, lengthwise: true });
 
   const fill = lights.fill;
   group.add(fill);
