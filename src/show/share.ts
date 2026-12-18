@@ -45,18 +45,26 @@ export class ScreenShare {
     return this.video.videoHeight ? this.video.videoWidth / this.video.videoHeight : 0;
   }
 
-  /** Must be called from a key or click handler. Resolves false if the player cancels the picker. */
-  async start(): Promise<boolean> {
+  /**
+   * Must be called from a key or click handler. Resolves 'shared'; 'cancelled' if the player closed
+   * the picker; or why the browser would not share, in its own words, to be told to the player.
+   */
+  async start(): Promise<'shared' | 'cancelled' | { failed: string }> {
     // Already showing our own capture. Someone else's picture does not stop us: ours takes its place.
-    if ((this.stream && this.own) || !ScreenShare.supported) return false;
+    if (this.stream && this.own) return 'shared';
+    if (!ScreenShare.supported) return { failed: 'this browser cannot share a screen' };
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true });
-    } catch {
-      return false;
+    } catch (e) {
+      const err = e as DOMException;
+      console.warn('Screen share refused:', err.name, err.message);
+      // Closing the picker is "denied by user"; the browser or the system refusing says otherwise.
+      if (err.name === 'NotAllowedError' && /by user/i.test(err.message)) return 'cancelled';
+      return { failed: `${err.name}: ${err.message}` };
     }
     this.show(stream, true);
-    return true;
+    return 'shared';
   }
 
   /** Shows a screen someone else in the room is sharing, with its sound. */

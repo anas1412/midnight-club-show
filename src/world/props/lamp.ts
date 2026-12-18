@@ -10,7 +10,8 @@ export interface LampProp extends Prop {
   setShadowSize(pixels: number): void;
 }
 
-const AMBER = 0xffb868;
+/** The warm colour of every bulb in the house. */
+export const AMBER = 0xffb868;
 /** A lamp's light at full level (setLevel(1)): what the baked lamplight is drawn at (render/lightmap.ts). */
 export const LAMP_INTENSITY = 30;
 

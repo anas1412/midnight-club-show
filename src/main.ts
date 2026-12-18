@@ -1148,8 +1148,9 @@ const toggleShow = (): void => {
   }
   // Only a guest, never the host, can be kept from sharing: the host has locked it.
   if (!session.mayShare) { hud.say('The host has locked sharing in this room'); return; }
-  void share.start().then((shared) => {
-    if (shared || showOn) return;
+  void share.start().then((result) => {
+    if (result === 'shared' || showOn) return;
+    if (result !== 'cancelled') { hud.say(`The browser would not share the screen (${result.failed})`, true); return; }
     if (!mayRun) { hud.say('Nothing picked to share'); return; }
     hud.say('Nothing picked to share: the house reel plays');
     showOn = true;
