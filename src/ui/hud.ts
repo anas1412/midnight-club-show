@@ -165,7 +165,7 @@ export class Hud {
     this.group('The show');
     // One key for the show: it starts with a screen to share (or the house reel, if none is
     // picked), and the same key ends it.
-    this.showLabel = this.item('reel', 'Start the show', 'share');
+    this.showLabel = this.item('share', 'Share screen', 'share');
     this.showItem = this.showLabel.parentElement!;
     this.lockLabel = this.item('lock', 'Anyone shares', 'lock');
     this.lockItem = this.lockLabel.parentElement!;
@@ -238,9 +238,9 @@ export class Hud {
   }
 
   /** Lights the show's key while the show is running, and says what the key does now. */
-  setShow(running: boolean): void {
+  setShow(running: boolean, sharing: boolean): void {
     this.showItem.classList.toggle('lit', running);
-    const label = running ? 'Stop the show' : 'Start the show';
+    const label = sharing ? 'Stop sharing' : running ? 'Stop the show' : 'Share screen';
     if (this.showLabel.textContent !== label) this.showLabel.textContent = label;
   }
 

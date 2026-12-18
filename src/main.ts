@@ -1306,7 +1306,7 @@ const frame = (dt: number, time: number): void => {
   const idle = state.current === 'room' && !leanIn && !dressing && !tuning && !using;
   const seat = idle ? player.seatInReach() : null;
   hud.setSeated(player.seat !== null);
-  hud.setShow(showOn);
+  hud.setShow(showOn, share.own && share.active);
   hud.setWatching(lean > 0.5);
   const propHere = idle ? atProp() : null;
   if (street && !walk && step === frame) hud.setPrompt('Step inside', seatAt.set(0.33, 1.05, FRONT + 0.05), camera);
