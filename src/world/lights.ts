@@ -6,8 +6,8 @@ import { lampLight } from './props/lamp';
  * Every light the house will ever have, made before anything else and kept in the scene
  * throughout, dimmed to nothing where it is not wanted. Each surface's shader is built for one
  * count of lights; a light arriving later, or one switched off by hiding it, would have every
- * surface's shader built again mid-game, which is a stutter. (The screen's spill is the one
- * light that comes and goes, and its two states are built in advance.)
+ * surface's shader built again mid-game, which is a stutter, or every shader built twice in
+ * advance. The screen's spill (show/screen.ts) keeps to the same rule.
  */
 export interface HouseLights {
   /** Soft light from all round: warm lamplight indoors, cool moonlight out. */

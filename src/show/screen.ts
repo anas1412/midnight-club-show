@@ -101,9 +101,9 @@ export function showScreen(mats: Materials): ShowScreen {
       film.emissiveIntensity = 1.05 * level * flicker;
       film.color.setScalar(0.62 * (1 - level));
       // Enough to pick the audience out of the dark, not enough to light the room.
+      // Dimmed, never hidden: a hidden light changes the count of lights, and with it the shader
+      // of every surface in the house (world/lights.ts). A dark one costs a few sums a pixel.
       spill.intensity = 6 * level * flicker;
-      // Every light in the scene is paid for by every lit pixel, whatever its brightness, so a light that gives nothing is taken out of the scene.
-      spill.visible = level > 0.005;
     },
   };
 }

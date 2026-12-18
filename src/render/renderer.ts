@@ -5,10 +5,11 @@ import type { Quality } from './quality';
 /**
  * three's WebGPU renderer. Where the browser has no WebGPU it draws with WebGL 2 instead, the same
  * scene and the same node materials, so every player gets a picture. It must be started
- * (`await renderer.init()`) before it draws or compiles anything.
+ * (`await renderer.init()`) before it draws or compiles anything. `webgl` asks for WebGL 2 even
+ * where WebGPU is there (the page's `?gl=1`), to compare the two on one machine.
  */
-export function createRenderer(canvas: HTMLCanvasElement, quality: Quality): WebGPURenderer {
-  const renderer = new WebGPURenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance', trackTimestamp: true });
+export function createRenderer(canvas: HTMLCanvasElement, quality: Quality, webgl = false): WebGPURenderer {
+  const renderer = new WebGPURenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance', trackTimestamp: true, forceWebGL: webgl });
   // The canvas can be seen through in one place only: the television's screen, where its picture sits behind.
   renderer.setClearColor(0x000000, 1);
   renderer.setPixelRatio(quality.pixelRatio);
@@ -36,5 +37,5 @@ export function gpuName(renderer: WebGPURenderer): string {
     const info = backend.device?.adapterInfo;
     return `WebGPU ${[info?.vendor, info?.architecture, info?.description].filter(Boolean).join(' ') || ''}`.trim();
   }
-  return 'WebGL 2 (no WebGPU in this browser)';
+  return 'WebGL 2';
 }

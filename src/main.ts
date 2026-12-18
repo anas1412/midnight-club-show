@@ -70,7 +70,7 @@ const progress = (done: number, what: string): void => {
 const loaded: Record<string, number> = { street: 0, house: 0, lastShaders: 0, shown: 0 };
 const mark = (what: string): void => { loaded[what] = Math.round(performance.now() - started); };
 
-const renderer = createRenderer(canvas, quality);
+const renderer = createRenderer(canvas, quality, params.get('gl') === '1');
 // WebGPU, or WebGL 2 where the browser has none: chosen and started here, before anything is drawn or compiled.
 await renderer.init();
 const scene = new Scene();
@@ -204,12 +204,12 @@ const resetInfo = (): void => { renderer.info.reset(); requestAnimationFrame(res
 requestAnimationFrame(resetInfo);
 
 /**
- * Builds the shaders for everything in the scene in the background, for each state of the lights
- * there will be (the screen's spill off and on), as the post chain's passes draw it: three's WebGPU
+ * Builds the shaders for everything in the scene in the background, as the post chain's passes
+ * and the hall's mirror draw it: three's WebGPU
  * renderer makes their pipelines asynchronously, so the frame never waits on one. The chain's own
  * full-screen shaders are built when it first draws, behind the loading screen (warmLights).
  */
-const prepareShaders = async (spill?: { visible: boolean }, mirror?: MirrorProp): Promise<void> => {
+const prepareShaders = async (mirror?: MirrorProp): Promise<void> => {
   // The textures go up to the card first: compiling yields to this thread, but uploading would not.
   uploadTextures();
   // Everything, hidden or not: a compile passes over what is hidden (the cinema until you climb, the
@@ -217,14 +217,14 @@ const prepareShaders = async (spill?: { visible: boolean }, mirror?: MirrorProp)
   // Nothing is drawn while loading (the engine starts at the end), so nothing shows meanwhile.
   const hide = revealAll();
   try {
-    for (const on of spill ? [false, true] : [null]) {
-      if (spill && on !== null) spill.visible = on;
-      await post.compileAsync(renderer);
-      // The hall's mirror draws the house again into its own picture: its shaders too.
-      await mirror?.compileAsync(renderer, scene, camera);
-    }
+    let t0 = performance.now();
+    await post.compileAsync(renderer);
+    loaded.sceneShaders = (loaded.sceneShaders ?? 0) + Math.round(performance.now() - t0);
+    // The hall's mirror draws the house again into its own picture: its shaders too.
+    t0 = performance.now();
+    await mirror?.compileAsync(renderer, scene, camera);
+    if (mirror) loaded.mirrorShaders = Math.round(performance.now() - t0);
   } finally {
-    if (spill) spill.visible = false;
     hide();
   }
 };
@@ -455,7 +455,7 @@ const RESTING: Record<PropName, MenuStep> = {
 };
 for (const name of Object.keys(plates) as PropName[]) plates[name].show(RESTING[name]);
 progress(0.88, 'Warming up the projector');
-await prepareShaders(screen.spill, hall.mirror);
+await prepareShaders(hall.mirror);
 loaded.house = Math.round(performance.now() - started);
 
 // ---------------------------------------------------------------------------------------------
@@ -1307,8 +1307,8 @@ const frame = (dt: number, time: number): void => {
   } else hud.setReadout(null);
 };
 
-// Lights that come and go (the screen's spill) change which shader every material needs, and so
-// does each pass that redraws the scene its own way (shadows, occlusion, the mirror). A shader built
+// Each pass that redraws the scene its own way (shadows, occlusion, the mirror) needs its own
+// shader for every material. A shader built
 // mid-game stops the frame for as long as it takes, which is the stutter when a show starts. Most
 // were built in the background above; this draws everything once for real, lit, mid-fade and dark
 // with the film running, with nothing left out for being hidden or off-camera, to build the rest.
