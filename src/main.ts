@@ -18,7 +18,8 @@ import { GpuTimer } from './render/gpu-timer';
 import { qualityFor } from './render/quality';
 import { applyEnvironment, createRenderer, gpuName } from './render/renderer';
 import { seeAll } from './render/layers';
-import { bakeRoom, dimmer, prepareRoom, useBakedLight, type BakeLights, type RoomName } from './render/lightmap';
+import { bakeRoom, dimmer, prepareRoom, useBakedLight, type BakeLight, type BakeLights, type RoomName } from './render/lightmap';
+import type { Fittings } from './world/props/fittings';
 import { SCREEN, showScreen } from './show/screen';
 import { ScreenShare } from './show/share';
 import { CHANNELS } from './show/channels';
@@ -304,12 +305,18 @@ mark('room');
 const lightRooms = [prepareRoom('hall', [hall.group]), prepareRoom('cinema', [room.group, screen.object]), prepareRoom('street', [outside.group])];
 mark('unwrap');
 if (params.get('bakeLight') === '1') {
-  const all = [lights.fill, ...lights.lamps, lights.porch, lights.moon, lights.hall, screen.spill];
+  // The fittings' bulbs are lights only for the bake (world/props/fittings.ts), shadowless as their shades shape them.
+  hall.fittings.attachBulbs();
+  room.fittings.attachBulbs();
+  scene.updateMatrixWorld();
+  const bulbs = (f: Fittings): BakeLight[] => f.bulbs.map((b) => ({ ...b, shadow: false }));
+  const all = [lights.fill, ...lights.lamps, lights.porch, lights.moon, lights.hall, screen.spill, ...[...hall.fittings.bulbs, ...room.fittings.bulbs].map((b) => b.light)];
   // Each room by its own lights, at the strength they have there in play.
   const sets: Record<RoomName, BakeLights> = {
-    hall: { all, fixed: [{ light: lights.hall, intensity: 7 }], dimmable: [] },
+    hall: { all, fixed: [{ light: lights.hall, intensity: 7 }, ...bulbs(hall.fittings)], dimmable: [] },
     street: { all, fixed: [{ light: lights.moon, intensity: 0.55 }, { light: lights.porch, intensity: 3.2 }], dimmable: [] },
-    cinema: { all, fixed: [], dimmable: lights.lamps.map((light) => ({ light, intensity: LAMP_INTENSITY })) },
+    // The fittings are as warm as the lamps and dim with them: one dimmable light.
+    cinema: { all, fixed: [], dimmable: [...lights.lamps.map((light) => ({ light, intensity: LAMP_INTENSITY })), ...bulbs(room.fittings)] },
   };
   for (const show of [hall.show, room.show, outside.show]) show(true);
   for (const r of lightRooms) {

@@ -159,6 +159,12 @@ function canvasSize(which: Painting): { w: number; h: number } {
   return { w: Math.sqrt(CANVAS * a), h: Math.sqrt(CANVAS / a) };
 }
 
+/** A painting's frame, outside the moulding, metres: what its picture lamp is sized to. */
+export function framed(which: Painting): { w: number; h: number } {
+  const { w, h } = canvasSize(which);
+  return { w: w + 2 * MOULD, h: h + 2 * MOULD };
+}
+
 /** A framed painting, its face at +Z, its middle at the origin. */
 export function painting(mats: Materials, images: PaintingImages, which: Painting, gilt: boolean): Group {
   const g = new Group();

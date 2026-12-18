@@ -12,7 +12,9 @@ import { PALETTE, type Prop } from './prop';
 import { bookshelf } from './props/bookshelf';
 import { armchair, wingback } from './props/chairs';
 import type { HouseLights } from './lights';
-import { nightWindow, painting, projector, type Painting, type PaintingImages, type ProjectorProp } from './props/fixtures';
+import { framed, nightWindow, painting, projector, type Painting, type PaintingImages, type ProjectorProp } from './props/fixtures';
+import { fittings, type Fittings } from './props/fittings';
+import { dimmer } from '../render/lightmap';
 import { futon } from './props/futon';
 import { gramophone, type GramophoneProp } from './props/gramophone';
 import { lamp, type LampProp } from './props/lamp';
@@ -30,6 +32,8 @@ export interface Room {
   tv: TvProp;
   projector: ProjectorProp;
   fill: HemisphereLight;
+  /** The sconces, the chandelier and the picture lamps (props/fittings.ts). */
+  fittings: Fittings;
   /** Shows or hides the room, all but its lights (see render/shown.ts). It is out of sight from the street. */
   show(shown: boolean): void;
 }
@@ -125,7 +129,7 @@ export function buildRoom(mats: Materials, _quality: Quality, lights: HouseLight
 
   const lamps = lights.lamps.map((pool) => lamp(mats, pool));
   const gram = gramophone(mats), set = tv(mats), proj = projector(mats);
-  const room: Room = { group, boxes: [], seats: [], lamps, gramophone: gram, tv: set, projector: proj, fill, show: () => {} };
+  const room: Room = { group, boxes: [], seats: [], lamps, gramophone: gram, tv: set, projector: proj, fill, fittings: { bulbs: [], attachBulbs: () => {} }, show: () => {} };
 
   const make: Record<string, () => Prop> = {
     futon: () => futon(mats), wingback: () => wingback(mats), armchair: () => armchair(mats),
@@ -149,6 +153,13 @@ export function buildRoom(mats: Materials, _quality: Quality, lights: HouseLight
     p.position.set(x, y, z); p.rotation.y = yaw;
     group.add(p);
   });
+  // Sconces either side of the screen and either side of the projector, the chandelier from the
+  // rose, a picture lamp over each painting. They dim with the floor lamps, as their baked light does.
+  room.fittings = fittings(mats, group, {
+    sconces: [[-3.1, -D, 0], [3.1, -D, 0], [-1.5, D, Math.PI], [1.3, D, Math.PI]],
+    chandelier: [0, 0, H],
+    paintings: hang.map(([which, x, y, z, yaw]) => ({ x, y, z, yaw, ...framed(which) })),
+  }, dimmer);
   mergeStatic(group);
   room.show = shower(group);
   return room;

@@ -1,6 +1,6 @@
 import {
   ClampToEdgeWrapping, Color, DataTexture, DoubleSide, FloatType, HalfFloatType, IrradianceNode, LinearFilter, MeshLambertNodeMaterial,
-  OrthographicCamera, RenderTarget, RGBAFormat, type Light, type Material, type Mesh, type NodeMaterial, type Object3D, type Scene, type WebGPURenderer,
+  OrthographicCamera, RenderTarget, RGBAFormat, type Light, type Material, type Mesh, type Node, type NodeBuilder, type NodeMaterial, type Object3D, type Scene, type WebGPURenderer,
 } from 'three/webgpu';
 import { lights, normalize, normalViewGeometry, texture, uniform, uv, vec3, vec4 } from 'three/tsl';
 import { DataUtils } from 'three';
@@ -61,12 +61,24 @@ const BAKE_LAYER = 3;
  * the atlas, lit where it really is (its world position and normal), shadows included. Returns the
  * irradiance (rgb) and, in alpha, 1 where a surface is.
  */
+/**
+ * Lambert, drawn into the light atlas: each triangle lands at its lightmap UV, and is lit where it is in
+ * the house. Placed by setupVertex, not vertexNode: with a vertexNode three rebuilds the fragment's view
+ * position from clip space (accessors/Position.js positionView), which here is the atlas, so every
+ * texel would see the lights from its place in the atlas instead of its place in the room.
+ */
+class AtlasPaint extends MeshLambertNodeMaterial {
+  override setupVertex(builder: NodeBuilder): Node {
+    super.setupVertex(builder);
+    const at = uv(1);
+    return vec4(at.x.mul(2).sub(1), at.y.mul(-2).add(1), 0, 1);
+  }
+}
+
 async function drawAtlas(renderer: WebGPURenderer, scene: Scene, room: LightRoom): Promise<Float32Array> {
   const { width, height } = room.atlas;
   // Pure diffuse, white: what comes out is the light arriving, over pi (three's Lambert term).
-  const paint = new MeshLambertNodeMaterial({ side: DoubleSide });
-  const at = uv(1);
-  paint.vertexNode = vec4(at.x.mul(2).sub(1), at.y.mul(-2).add(1), 0, 1);
+  const paint = new AtlasPaint({ side: DoubleSide });
   // The surface's own normal on both faces: laid flat in the atlas, a face may be drawn from behind.
   paint.normalNode = normalize(normalViewGeometry);
   const target = new RenderTarget(width, height, { type: FloatType, format: RGBAFormat, depthBuffer: false });
@@ -122,8 +134,25 @@ function dilate(px: Float32Array, covered: Uint8Array, w: number, h: number, ste
 export interface BakeLights {
   /** Every light in the house, each set back as it was after the bake. */
   all: Light[];
-  fixed: { light: Light; intensity: number }[];
-  dimmable: { light: Light; intensity: number }[];
+  fixed: BakeLight[];
+  dimmable: BakeLight[];
+}
+/**
+ * A light the bake turns on, at `intensity`. It casts shadows unless `shadow` is false: the bulbs
+ * of the fittings, whose shades shape their light, and of which there are more than a pass can hold
+ * shadow maps for.
+ */
+export interface BakeLight { light: Light; intensity: number; shadow?: boolean }
+
+/**
+ * Waits for the renderer's next frame. A light's uniforms (its colour times intensity, where it is)
+ * are written once a frame, at the first drawing that frame that uses them (three's
+ * AnalyticLightNode, NodeUpdateType.FRAME), so lights changed for a pass reach its drawing only in
+ * a frame begun after the change; drawn at once, it would show the lights as they were before.
+ */
+async function nextFrame(renderer: WebGPURenderer): Promise<void> {
+  const was = renderer.info.frame;
+  while (renderer.info.frame === was) await new Promise((done) => requestAnimationFrame(done));
 }
 
 /**
@@ -136,16 +165,17 @@ export async function bakeRoom(renderer: WebGPURenderer, scene: Scene, room: Lig
   scene.environment = null;
   // A light lights a drawing only when its camera sees the light's layer.
   for (const l of set.all) l.layers.enable(BAKE_LAYER);
-  const pass = async (on: { light: Light; intensity: number }[]): Promise<Float32Array | null> => {
+  const pass = async (on: BakeLight[]): Promise<Float32Array | null> => {
     if (on.length === 0) return null;
     for (const l of set.all) l.intensity = 0;
-    for (const { light, intensity } of on) {
+    for (const { light, intensity, shadow: casts = true } of on) {
       light.intensity = intensity;
-      light.castShadow = true;
+      light.castShadow = casts;
       // The shadow is cast by every solid thing in the house, whatever the bake's own camera sees.
       const { shadow } = light as Light & { shadow?: { camera: Object3D } };
       if (shadow) shadow.camera.layers.mask = 0b11;
     }
+    await nextFrame(renderer);
     return drawAtlas(renderer, scene, room);
   };
   let fixed: Float32Array | null, dimmable: Float32Array | null;

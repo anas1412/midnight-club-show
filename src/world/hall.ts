@@ -7,7 +7,9 @@ import { shower } from '../render/shown';
 import { boxAt, overlaps, type Bounds, type Box } from './colliders';
 import { DOORWAY, HALL, MIRROR, STAIRS, UP, WELL } from './layout';
 import { PALETTE, type Prop } from './prop';
-import { painting, type Painting, type PaintingImages } from './props/fixtures';
+import { framed, painting, type Painting, type PaintingImages } from './props/fixtures';
+import { fittings, type Fittings } from './props/fittings';
+import { float } from 'three/tsl';
 import { RUNNER } from '../render/textures/rug';
 import { pierGlass, type MirrorProp } from './props/mirror';
 import { phoneTable } from './props/phone';
@@ -40,6 +42,8 @@ export interface Hall {
   mirror: MirrorProp;
   /** Where each prop's plates hang: local +z out of its face, +y up it. */
   faces: Record<PropName, Object3D>;
+  /** The sconces on the back wall and the picture lamps (props/fittings.ts). */
+  fittings: Fittings;
   /** Shows or hides the hall: it is out of sight from the street with the door shut. */
   show(shown: boolean): void;
 }
@@ -106,11 +110,18 @@ export function buildHall(mats: Materials, quality: Quality, lantern: PointLight
     group.add(p);
   });
 
+  // A pair of sconces on the back wall, facing the door, and a picture lamp over each painting:
+  // lit whenever the hall is, so they glow steady.
+  const lit = fittings(mats, group, {
+    sconces: [[-1.2, z0, 0], [1.6, z0, 0]],
+    paintings: hangs.map(([which, x, y, z, yaw]) => ({ x, y, z, yaw, ...framed(which) })),
+  }, float(1));
+
   for (const clash of overlaps(boxes)) console.warn(`Hall layout: colliders ${clash[0]} and ${clash[1]} overlap`);
   mergeStatic(group);
   // The faces carry plates that change; they are kept out of the merge by being added after it.
   for (const face of Object.values(faces)) group.add(face);
-  return { group, boxes, mirror, faces, show: shower(group) };
+  return { group, boxes, mirror, faces, fittings: lit, show: shower(group) };
 }
 
 /** A face for plates: `scale` shrinks the door-sized plates to the prop. */
