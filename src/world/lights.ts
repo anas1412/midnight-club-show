@@ -37,6 +37,16 @@ export function houseLights(scene: Object3D, shadowSize: number): HouseLights {
   const moon = new DirectionalLight(0x9fb4ff, 0);
   moon.position.set(-7, 11, 16);
   moon.target.position.set(0, 2, 4);
+  // These three cast shadows only while the house's light is baked (render/lightmap.ts): in play,
+  // what they light of the house is read from the bake, and the guests go without their shadows.
+  moon.shadow.mapSize.set(2048, 2048);
+  Object.assign(moon.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14, near: 1, far: 50 });
+  moon.shadow.bias = -0.0005;
+  for (const lantern of [porch, hall]) {
+    lantern.shadow.mapSize.set(1024, 1024);
+    lantern.shadow.camera.near = 0.05;
+    lantern.shadow.bias = -0.002;
+  }
   scene.add(fill, porch, hall, moon, moon.target);
   for (const pool of lamps) scene.add(pool, pool.target);
   return { fill, lamps, porch, moon, hall };

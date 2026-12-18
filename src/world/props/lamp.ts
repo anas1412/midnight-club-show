@@ -11,6 +11,8 @@ export interface LampProp extends Prop {
 }
 
 const AMBER = 0xffb868;
+/** A lamp's light at full level (setLevel(1)): what the baked lamplight is drawn at (render/lightmap.ts). */
+export const LAMP_INTENSITY = 30;
 
 /**
  * The pool of light under a lamp's shade, which casts the shadows. It is made before the lamp
@@ -70,7 +72,7 @@ export function lamp(mats: Materials, pool: SpotLight): LampProp {
     boxes: [{ x: 0, z: 0, w: 0.4, d: 0.4, h: 1.75 }],
     seats: [],
     setLevel(level: number) {
-      pool.intensity = 30 * level;
+      pool.intensity = LAMP_INTENSITY * level;
       // Kept under the level where the shade blooms to white: a dim bulb behind cloth.
       shadeMat.emissiveIntensity = 0.1 + 0.5 * level;
       lining.color.set(0xf2c98a).multiplyScalar(0.12 + 0.62 * level);

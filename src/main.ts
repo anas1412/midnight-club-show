@@ -18,6 +18,7 @@ import { GpuTimer } from './render/gpu-timer';
 import { qualityFor } from './render/quality';
 import { applyEnvironment, createRenderer, gpuName } from './render/renderer';
 import { seeAll } from './render/layers';
+import { bakeRoom, dimmer, prepareRoom, useBakedLight, type BakeLights, type RoomName } from './render/lightmap';
 import { SCREEN, showScreen } from './show/screen';
 import { ScreenShare } from './show/share';
 import { CHANNELS } from './show/channels';
@@ -40,6 +41,7 @@ import { buildHall, HALL_BOUNDS, PROPS } from './world/hall';
 import { DOOR, HALL, LAYOUT, MIRROR, PORCH, STAIR_PATH, STAIRS, UP } from './world/layout';
 import { houseLights } from './world/lights';
 import { frontDoor } from './world/props/fixtures';
+import { LAMP_INTENSITY } from './world/props/lamp';
 import { buildRoom, ROOM } from './world/room';
 
 // ---------------------------------------------------------------------------------------------
@@ -92,7 +94,7 @@ const door = frontDoor(mats);
 door.object.position.set(0, 0, INNER);
 door.object.rotation.y = Math.PI;
 scene.add(door.object);
-const outside = buildExterior(mats);
+const outside = buildExterior(mats, lights.porch);
 scene.add(outside.group);
 
 const input = new Input(canvas);
@@ -262,6 +264,33 @@ screen.object.position.set(0, UP, -ROOM.halfDepth);
 scene.add(screen.object);
 scene.updateMatrixWorld();
 mark('room');
+
+// The house's light, baked into each room's still surfaces (render/lightmap.ts): read from a
+// texture in play, not worked out frame after frame. `?bakeLight=1` on the dev server bakes it again.
+const lightRooms = [prepareRoom('hall', [hall.group]), prepareRoom('cinema', [room.group, screen.object]), prepareRoom('street', [outside.group])];
+mark('unwrap');
+if (params.get('bakeLight') === '1') {
+  const all = [lights.fill, ...lights.lamps, lights.porch, lights.moon, lights.hall, screen.spill];
+  // Each room by its own lights, at the strength they have there in play.
+  const sets: Record<RoomName, BakeLights> = {
+    hall: { all, fixed: [{ light: lights.hall, intensity: 7 }], dimmable: [] },
+    street: { all, fixed: [{ light: lights.moon, intensity: 0.55 }, { light: lights.porch, intensity: 3.2 }], dimmable: [] },
+    cinema: { all, fixed: [], dimmable: lights.lamps.map((light) => ({ light, intensity: LAMP_INTENSITY })) },
+  };
+  for (const show of [hall.show, room.show, outside.show]) show(true);
+  for (const r of lightRooms) {
+    const file = await bakeRoom(renderer, scene, r, sets[r.name]);
+    const res = await fetch(`/__bakeLight/${r.name}`, { method: 'POST', body: file });
+    console.info('[bake]', r.name, `${r.atlas.width}x${r.atlas.height}`, `${Math.round(file.byteLength / 1024)} KB`, res.ok ? 'saved' : `not saved (${res.status})`);
+  }
+  room.show(false);
+  console.info('[bake] done: reload without ?bakeLight=1 to play by it');
+} else {
+  const lit = await Promise.all(lightRooms.map((r) =>
+    useBakedLight(renderer, r, `${import.meta.env.BASE_URL}lightmaps/${r.name}.bin`, r.name === 'cinema' ? [lights.fill, screen.spill] : [lights.fill])));
+  console.info('Baked light:', lightRooms.map((r, i) => `${r.name} ${lit[i] ? 'baked' : 'live (no bake for this layout)'}`).join(', '));
+}
+mark('light');
 progress(0.38, 'Waiting for the guests');
 
 /** The two floors: the hall, and the cinema over it. */
@@ -1112,6 +1141,8 @@ const frame = (dt: number, time: number): void => {
   // From the street the cinema is out of sight, and the hall is too while the door is shut.
   const lamps = indoors * (0.35 + 0.65 * upstairs);
   room.lamps.forEach((l, i) => l.setLevel(lamps * house * (0.96 + 0.04 * Math.sin(time * 9 + i * 2))));
+  // The baked lamplight follows them (render/lightmap.ts): their mean, as the bake holds them as one.
+  dimmer.value = lights.lamps.reduce((sum, l) => sum + l.intensity, 0) / (LAMP_INTENSITY * lights.lamps.length);
   room.show(lamps > 0.001);
   hall.show(indoors > 0.001 || doorOpen > 0.001);
   // The set plays its channel while the big screen is dark, and plain snow once the film starts.
@@ -1260,6 +1291,7 @@ const warmLights = (): void => {
   });
   for (const level of [0, 0.5, 1]) {
     room.lamps.forEach((l) => l.setLevel(1 - level * 0.985));
+    dimmer.value = 1 - level * 0.985;
     screen.update(0, level);
     room.projector.run(level, 0);
     hall.mirror.setActive(true, camera);

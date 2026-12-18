@@ -2,6 +2,7 @@ import {
   BackSide, BoxGeometry, CanvasTexture, CircleGeometry, ClampToEdgeWrapping, ConeGeometry, CylinderGeometry, ExtrudeGeometry, Group,
   IcosahedronGeometry, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, RepeatWrapping, Shape, SphereGeometry, SRGBColorSpace, Vector2,
   type Material,
+  type PointLight,
 } from 'three';
 import { skipOcclusion } from '../render/layers';
 import { seeded } from '../core/math';
@@ -124,7 +125,7 @@ function finish(c: HTMLCanvasElement): CanvasTexture {
  * path, wall and gate, trees and a street lamp, under the moon. Built round the room's doorway,
  * so walking out of the door is walking out onto the step.
  */
-export function buildExterior(mats: Materials): Exterior {
+export function buildExterior(mats: Materials, porch: PointLight): Exterior {
   const group = new Group();
   const brick = mats.brick, stone = mats.stone, iron = mats.iron;
   const slate = new MeshStandardMaterial({ color: 0x272b33, roughness: 0.55, metalness: 0.1, envMapIntensity: 0.6 });
@@ -210,6 +211,8 @@ export function buildExterior(mats: Materials): Exterior {
   lantern.position.set(1.12, 1.92, FRONT);
   add(lantern, rbox(0.04, 0.04, 0.2, 0.006), iron, { z: 0.1, y: 0.12 });
   add(lantern, new BoxGeometry(0.14, 0.2, 0.14), mats.glow(0xffb868, 2.2), { z: 0.2, cast: false });
+  // The porch light shines from inside the glass (the group stands at the world's origin).
+  porch.position.set(1.12, 1.92, FRONT + 0.2);
   for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) add(lantern, new BoxGeometry(0.014, 0.22, 0.014), iron, { x: x * 0.075, z: 0.2 + z * 0.075 });
   add(lantern, new ConeGeometry(0.12, 0.1, 4, 1).rotateY(Math.PI / 4), iron, { y: 0.15, z: 0.2 });
   add(lantern, new BoxGeometry(0.17, 0.02, 0.17), iron, { y: -0.11, z: 0.2 });
