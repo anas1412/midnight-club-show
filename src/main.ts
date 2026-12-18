@@ -42,6 +42,7 @@ import { DOOR, HALL, LAYOUT, MIRROR, PORCH, STAIR_PATH, STAIRS, UP } from './wor
 import { houseLights } from './world/lights';
 import { frontDoor } from './world/props/fixtures';
 import { LAMP_INTENSITY } from './world/props/lamp';
+import type { MirrorProp } from './world/props/mirror';
 import { buildRoom, ROOM } from './world/room';
 
 // ---------------------------------------------------------------------------------------------
@@ -208,14 +209,44 @@ requestAnimationFrame(resetInfo);
  * renderer makes their pipelines asynchronously, so the frame never waits on one. The chain's own
  * full-screen shaders are built when it first draws, behind the loading screen (warmLights).
  */
-const prepareShaders = async (spill?: { visible: boolean }): Promise<void> => {
+const prepareShaders = async (spill?: { visible: boolean }, mirror?: MirrorProp): Promise<void> => {
   // The textures go up to the card first: compiling yields to this thread, but uploading would not.
   uploadTextures();
-  for (const on of spill ? [false, true] : [null]) {
-    if (spill && on !== null) spill.visible = on;
-    await post.compileAsync(renderer);
+  // Everything, hidden or not: a compile passes over what is hidden (the cinema until you climb, the
+  // guests until they are played), and its shaders would be built mid-frame, the page frozen meanwhile.
+  // Nothing is drawn while loading (the engine starts at the end), so nothing shows meanwhile.
+  const hide = revealAll();
+  try {
+    for (const on of spill ? [false, true] : [null]) {
+      if (spill && on !== null) spill.visible = on;
+      await post.compileAsync(renderer);
+      // The hall's mirror draws the house again into its own picture: its shaders too.
+      await mirror?.compileAsync(renderer, scene, camera);
+    }
+  } finally {
+    if (spill) spill.visible = false;
+    hide();
   }
-  if (spill) spill.visible = false;
+};
+/**
+ * Shows everything in the scene but the lights, and stops it being left out for being off-camera.
+ * Returns what puts it all back as it was.
+ */
+const revealAll = (): (() => void) => {
+  const shown: Object3D[] = [];
+  const unculled: Object3D[] = [];
+  scene.traverse((o) => {
+    if ((o as { isLight?: boolean }).isLight) return;
+    // What draws a scene of its own when drawn (the mirror's glass) stays as it is: shown, it would
+    // draw that scene for real, mid-compile, with every shader of it built there. Its own compile builds them.
+    if (o.userData.drawsAScene) return;
+    if (!o.visible) { o.visible = true; shown.push(o); }
+    if (o.frustumCulled) { o.frustumCulled = false; unculled.push(o); }
+  });
+  return () => {
+    for (const o of shown) o.visible = false;
+    for (const o of unculled) o.frustumCulled = true;
+  };
 };
 /** Sends every texture in the scene to the graphics card that is not there yet. */
 const uploaded = new WeakSet<Texture>();
@@ -424,7 +455,7 @@ const RESTING: Record<PropName, MenuStep> = {
 };
 for (const name of Object.keys(plates) as PropName[]) plates[name].show(RESTING[name]);
 progress(0.88, 'Warming up the projector');
-await prepareShaders(screen.spill);
+await prepareShaders(screen.spill, hall.mirror);
 loaded.house = Math.round(performance.now() - started);
 
 // ---------------------------------------------------------------------------------------------
@@ -1282,13 +1313,7 @@ const frame = (dt: number, time: number): void => {
 // were built in the background above; this draws everything once for real, lit, mid-fade and dark
 // with the film running, with nothing left out for being hidden or off-camera, to build the rest.
 const warmLights = (): void => {
-  const shown: Object3D[] = [];
-  const unculled: Object3D[] = [];
-  scene.traverse((o) => {
-    if ((o as { isLight?: boolean }).isLight) return;
-    if (!o.visible) { o.visible = true; shown.push(o); }
-    if (o.frustumCulled) { o.frustumCulled = false; unculled.push(o); }
-  });
+  const hide = revealAll();
   for (const level of [0, 0.5, 1]) {
     room.lamps.forEach((l) => l.setLevel(1 - level * 0.985));
     dimmer.value = 1 - level * 0.985;
@@ -1299,8 +1324,7 @@ const warmLights = (): void => {
   }
   screen.update(0, 0);
   room.projector.run(0, 0);
-  for (const o of shown) o.visible = false;
-  for (const o of unculled) o.frustumCulled = true;
+  hide();
 };
 
 /**

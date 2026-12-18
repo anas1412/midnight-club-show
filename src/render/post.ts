@@ -24,12 +24,14 @@ export class Post {
   private occlusion: GTAONode | null = null;
   private normals: MeshBasicNodeMaterial | null = null;
   private occlusionCamera: PerspectiveCamera | null = null;
+  private readonly scene: Scene;
   private readonly time = uniform(0);
   private readonly aspect = uniform(1);
   private readonly amount = uniform(1);
   private readonly fade = uniform(1);
 
   constructor(renderer: WebGPURenderer, scene: Scene, private readonly camera: PerspectiveCamera, quality: Quality) {
+    this.scene = scene;
     this.pipeline = new RenderPipeline(renderer);
     // Only the scene itself is anti-aliased; every effect after it is one plain full-screen draw.
     const scenePass = pass(scene, camera, { samples: quality.msaa });
@@ -114,8 +116,32 @@ export class Post {
    */
   async compileAsync(renderer: WebGPURenderer): Promise<void> {
     this.followCamera();
-    if (this.prePass) await this.prePass.compileAsync(renderer);
-    await this.scenePass.compileAsync(renderer);
+    if (this.prePass && this.occlusionCamera && this.normals) {
+      // three's PassNode.compileAsync leaves out what the pass draws with (PassNode.updateBefore):
+      // its one material, its layers, no see-through surfaces. Without them it builds every
+      // material's shader for nothing, and the normals' own are built mid-frame instead.
+      const view = this.occlusionCamera, scene = this.scene;
+      const override = scene.overrideMaterial, mask = view.layers.mask, transparent = renderer.transparent;
+      scene.overrideMaterial = this.normals;
+      view.layers.set(LAYER.SOLID);
+      renderer.transparent = false;
+      try {
+        await this.prePass.compileAsync(renderer);
+      } finally {
+        scene.overrideMaterial = override;
+        view.layers.mask = mask;
+        renderer.transparent = transparent;
+      }
+    }
+    // The scene pass asks for the occlusion's picture, and three's compile runs what makes it
+    // (GTAONode.updateBefore): a real draw of the scene through the occlusion's quad, mid-compile,
+    // building shaders on the spot for a picture nobody sees. The compile needs only its shader.
+    if (this.occlusion) this.occlusion.updateBeforeType = 'none';
+    try {
+      await this.scenePass.compileAsync(renderer);
+    } finally {
+      if (this.occlusion) this.occlusion.updateBeforeType = 'frame';
+    }
   }
 
   /** Puts the occlusion's camera where the player's is, with the same lens. */

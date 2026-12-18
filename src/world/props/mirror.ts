@@ -1,5 +1,5 @@
-import { CylinderGeometry, ExtrudeGeometry, Group, Mesh, MeshBasicNodeMaterial, Shape, ShapeGeometry, TorusGeometry, type Camera } from 'three/webgpu';
-import { color, reflector } from 'three/tsl';
+import { CylinderGeometry, ExtrudeGeometry, Group, Mesh, MeshBasicNodeMaterial, Shape, ShapeGeometry, TorusGeometry, type Camera, type Object3D, type WebGPURenderer } from 'three/webgpu';
+import { color, context, reflector } from 'three/tsl';
 import { skipOcclusion } from '../../render/layers';
 import { add, rbox, turned } from '../../render/geometry';
 import type { Materials } from '../../render/materials/library';
@@ -14,6 +14,12 @@ export interface MirrorProp {
   setActive(on: boolean, camera: Camera): void;
   /** Sets the height of the reflected picture, in pixels, for a window `screenHeight` pixels high. */
   setPixels(pixels: number, screenHeight: number): void;
+  /**
+   * Builds, in the background, the shaders of everything in `scene` as the reflection draws it:
+   * into its own picture, one colour and no multisampling, so not one is the room's own. Left to
+   * the first frame the glass shows, they would be built there with the page frozen meanwhile.
+   */
+  compileAsync(renderer: WebGPURenderer, scene: Object3D, camera: Camera): Promise<void>;
 }
 
 /**
@@ -79,6 +85,23 @@ export function pierGlass(mats: Materials, pixels: number): MirrorProp {
   // per-frame update, not one for every pass that draws the glass), and only while the glass is drawn.
   // Its size is a share of the window's (resolutionScale), set from the quality's height in pixels.
   const reflection = reflector({ resolutionScale: 0.5, bounces: false, generateMipmaps: false, samples: 0 });
+  // The reflection is drawn from inside the room's pass, and would take that pass's corner shading
+  // (render/post.ts), worked out for the room's camera, not the reflection's: its surfaces would be
+  // darkened by the wrong shadows. It is drawn with a plain context of its own instead, the one its
+  // compile (below) uses too, so the shaders built in the background are the ones it draws with.
+  const plain = context();
+  const base = reflection.reflector;
+  const drawReflection = base.updateBefore.bind(base);
+  base.updateBefore = (frame) => {
+    const renderer = frame.renderer as WebGPURenderer;
+    const was = renderer.contextNode;
+    renderer.contextNode = plain;
+    try {
+      return drawReflection(frame);
+    } finally {
+      renderer.contextNode = was;
+    }
+  };
   const glass = new Mesh(new ShapeGeometry(pane, 28), new MeshBasicNodeMaterial({ colorNode: reflection.mul(color(0x8f8a80)) }));
   glass.position.z = 0.121;
   // The glass's own plane is the mirror's: the reflector's target faces +Z with it.
@@ -86,6 +109,9 @@ export function pierGlass(mats: Materials, pixels: number): MirrorProp {
   // It casts no shadow and sits out of the occlusion's pre-pass: no other pass draws it.
   glass.castShadow = false;
   skipOcclusion(glass);
+  // Dark until setActive says the hall is in view: a drawn glass draws the whole house again.
+  glass.visible = false;
+  glass.userData.drawsAScene = true;
   // Kept out of the merge of still meshes: it carries its own shader.
   const holder = new Group();
   holder.userData.dynamic = true;
@@ -104,5 +130,25 @@ export function pierGlass(mats: Materials, pixels: number): MirrorProp {
       if (on) reflection.reflector.getVirtualCamera(camera).layers.mask = camera.layers.mask;
     },
     setPixels,
+    async compileAsync(renderer, scene, camera) {
+      // As the reflection draws (three's ReflectorNode.updateBefore): its camera and picture, no
+      // extra outputs, and the glass itself left out.
+      const view = reflection.reflector.getVirtualCamera(camera);
+      view.layers.mask = camera.layers.mask;
+      const target = reflection.reflector.getRenderTarget(view);
+      const target0 = renderer.getRenderTarget(), mrt0 = renderer.getMRT(), context0 = renderer.contextNode, shown = glass.visible;
+      glass.visible = false;
+      renderer.setMRT(null);
+      renderer.setRenderTarget(target);
+      renderer.contextNode = plain;
+      try {
+        await renderer.compileAsync(scene, view);
+      } finally {
+        renderer.setRenderTarget(target0);
+        renderer.setMRT(mrt0);
+        renderer.contextNode = context0;
+        glass.visible = shown;
+      }
+    },
   };
 }
